@@ -46,6 +46,7 @@ export function useAppData() {
         return Number.isNaN(n) ? null : n;
     });
     const [loaded, setLoaded] = useState(false);
+    const [loadedClipsKeyword, setLoadedClipsKeyword] = useState("");
     const [typeFilter, setTypeFilterState] = useState<ClipTypeFilter>(() => {
         const saved = localStorage.getItem("trayclip-filter-type");
         return saved === "text" || saved === "image" || saved === "file" ? saved : "all";
@@ -104,6 +105,7 @@ export function useAppData() {
             clipsPageRef.current = 1;
             clipsHasMoreRef.current = clips.has_more;
             setState((prev) => ({ ...prev, clips }));
+            setLoadedClipsKeyword(query);
         } catch { /* ignore */ }
         finally {
             if (requestId === clipsRequestIdRef.current) clipsLoadingRef.current = false;
@@ -158,6 +160,7 @@ export function useAppData() {
             }));
             clipsPageRef.current = loadedPage;
             clipsHasMoreRef.current = lastResponse.has_more;
+            setLoadedClipsKeyword(query);
         } catch { /* ignore */ }
         finally {
             if (requestId === clipsRequestIdRef.current) clipsLoadingRef.current = false;
@@ -178,6 +181,7 @@ export function useAppData() {
                 clipsPageRef.current = 1;
                 clipsHasMoreRef.current = clips.has_more;
                 setState({ ...cfg, groups, clips });
+                setLoadedClipsKeyword(clipsKeywordRef.current);
                 clipsLoadingRef.current = false;
                 return;
             } catch {
@@ -310,6 +314,7 @@ export function useAppData() {
         typeFilter,
         setTypeFilter,
         loaded,
+        loadedClipsKeyword,
         scrollResetKey,
         initialLoadDone,
         settingsRef,

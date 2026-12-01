@@ -18,6 +18,7 @@ interface ClipListProps {
     onDelete: (clipId: number) => void;
     onLoadMore?: () => Promise<void>;
     scrollResetKey: number;
+    searchNavigationReady?: boolean;
     /** Whether a keyword, a group or a type narrows the list; drives the empty state copy. */
     filtered?: boolean;
     onClearFilters?: () => void;
@@ -35,6 +36,7 @@ export function ClipList({
                              onDelete,
                              onLoadMore,
                              scrollResetKey,
+                             searchNavigationReady = true,
                              filtered = false,
                              onClearFilters,
                          }: ClipListProps) {
@@ -118,7 +120,19 @@ export function ClipList({
                 if (clip && !e.repeat) onRecopy(clip.id);
                 return;
             }
-            if (editable || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+            if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+            if (editable) {
+                if (e.key !== "ArrowDown" || !searchNavigationReady) return;
+                e.preventDefault();
+                cancelAnimationFrame(flushRafRef.current);
+                flushRafRef.current = 0;
+                pendingDeltaRef.current = 0;
+                selectedIndexRef.current = 0;
+                setSelectedIndex(0);
+                scrollElement.current?.focus({ preventScroll: true });
+                virtualizer.scrollToIndex(0, { align: "auto" });
+                return;
+            }
             // Focused row controls handle Enter themselves, independent of the arrow selection.
             if (target?.closest("[data-clip-card]") && e.key === "Enter") return;
             if (e.key === "Enter" && selectedIndexRef.current >= 0 && clips[selectedIndexRef.current]) {
@@ -159,7 +173,7 @@ export function ClipList({
             flushRafRef.current = 0;
             pendingDeltaRef.current = 0;
         };
-    }, [clips, onRecopy, virtualizer]);
+    }, [clips, onRecopy, scrollElement, searchNavigationReady, virtualizer]);
 
     const measureRef = useCallback(
         (el: HTMLDivElement | null) => {

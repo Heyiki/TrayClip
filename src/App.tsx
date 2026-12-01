@@ -245,6 +245,7 @@ export default function App() {
                 {/* Clip list */}
                 <ClipList
                     clips={data.state.clips.items}
+                    searchNavigationReady={search.trim() === data.loadedClipsKeyword}
                     scrollResetKey={data.scrollResetKey + searchResetKey}
                     groups={data.state.groups}
                     showGroupName={data.selectedGroupId === null}

@@ -39,6 +39,9 @@ async function main() {
                         if (cmd === 'list_groups') return [{ id: 1, name: 'Work', created_at: '', updated_at: '' }];
                         if (cmd === 'list_clips') {
                             const items = args.payload.keyword === 'empty' ? [] : args.payload.keyword ? clips.slice(9) : clips;
+                            if (args.payload.keyword === 'slow') {
+                                return new Promise(resolve => { window.finishSearch = () => resolve({ items, total: items.length, has_more: false }); });
+                            }
                             return { items, total: items.length, has_more: false };
                         }
                         if (cmd === 'plugin:app|version') return '0.3.0';
@@ -106,11 +109,54 @@ async function main() {
             await page.keyboard.press(`${primary}+3`);
             await page.keyboard.press(`${primary}+9`);
             assert.deepEqual((await copies()).slice(beforeFiltered), [110, 112]);
-            await page.keyboard.press("ArrowDown");
+            await search.evaluate(el => el.dispatchEvent(new KeyboardEvent("keydown", {
+                key: "ArrowDown", isComposing: true, bubbles: true,
+            })));
+            for (const key of ["ArrowUp", "Enter", "Shift+ArrowDown", `${primary}+ArrowDown`]) {
+                await page.keyboard.press(key);
+            }
+            assert.equal(await search.evaluate(el => el === document.activeElement), true);
             assert.equal(await page.locator("[data-selected]").count(), 0);
-            await wake();
+            const beforeSearchEnter = await copies();
+            await page.keyboard.press("ArrowDown");
             await page.waitForFunction(() => document.activeElement?.matches("[data-clip-list]"));
+            await page.locator('[data-index="0"][data-selected]').waitFor();
             assert.equal(await search.inputValue(), "filtered");
+            assert.deepEqual(await copies(), beforeSearchEnter);
+            await page.keyboard.press("ArrowDown");
+            await page.locator('[data-index="1"][data-selected]').waitFor();
+            await page.keyboard.press("ArrowUp");
+            await page.locator('[data-index="0"][data-selected]').waitFor();
+            await page.keyboard.press("ArrowUp");
+            assert.equal(await page.locator('[data-index="0"][data-selected]').count(), 1);
+            assert.equal(await page.locator("[data-clip-list]").evaluate(el => el === document.activeElement), true);
+            await page.keyboard.press("Enter");
+            assert.deepEqual(await copies(), [...beforeSearchEnter, 110]);
+
+            // Re-entering from search always selects the first result.
+            await page.keyboard.press("ArrowDown");
+            await page.locator('[data-index="1"][data-selected]').waitFor();
+            await search.focus();
+            await page.keyboard.press("ArrowDown");
+            await page.locator('[data-index="0"][data-selected]').waitFor();
+
+            // Do not enter stale results during either debounce or the IPC request.
+            await search.fill("slow");
+            await page.keyboard.press("ArrowDown");
+            assert.equal(await search.evaluate(el => el === document.activeElement), true);
+            await page.waitForFunction(() => typeof window.finishSearch === "function");
+            await page.keyboard.press("ArrowDown");
+            assert.equal(await search.evaluate(el => el === document.activeElement), true);
+            await page.evaluate(() => window.finishSearch());
+            await page.waitForFunction(() => !document.querySelector("[data-selected]"));
+            await page.keyboard.press("ArrowDown");
+            await page.waitForFunction(() => document.activeElement?.matches("[data-clip-list]"));
+            await page.locator('[data-index="0"][data-selected]').waitFor();
+            await wake();
+            await page.waitForFunction(() => !document.querySelector("[data-selected]"));
+            assert.equal(await page.locator("[data-selected]").count(), 0);
+            await page.waitForFunction(() => document.activeElement?.matches("[data-clip-list]"));
+            assert.equal(await search.inputValue(), "slow");
             await page.keyboard.press("ArrowUp");
             await page.locator('[data-index="0"][data-selected]').waitFor();
 
@@ -149,6 +195,8 @@ async function main() {
             await page.waitForFunction(() => document.activeElement?.matches("[data-clip-search]"));
             await search.fill("empty");
             await page.waitForFunction(() => !document.querySelector("[data-clip-card]"));
+            await page.keyboard.press("ArrowDown");
+            assert.equal(await search.evaluate(el => el === document.activeElement), true);
             await wake();
             await page.waitForFunction(() => document.activeElement?.matches("[data-clip-list]"));
             const beforeEmpty = await copies();
