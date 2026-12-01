@@ -6,7 +6,6 @@ import {
     clearHistory,
     deleteClip,
     deleteGroup,
-    getConfig,
     listClips,
     listGroups,
     moveClipToGroup,
@@ -15,10 +14,10 @@ import {
     recopyClip,
     restoreBackup,
     saveGroup,
-    updateSettings,
 } from "@/lib/api";
+import { useSettings } from "@/hooks/useSettings";
 import { CLIP_TYPE_FILTER_VALUES, FALLBACK_BOOTSTRAP } from "@/lib/constants";
-import type { AppSettings, BootstrapPayload, ClipContentType, ClipTypeFilter, ListClipsRequest } from "@/lib/types";
+import type { BootstrapPayload, ClipContentType, ClipTypeFilter, ListClipsRequest } from "@/lib/types";
 
 const CLIPS_PAGE_SIZE = 50;
 
@@ -38,7 +37,12 @@ const clipsQuery = (
 });
 
 export function useAppData() {
-    const [state, setState] = useState<BootstrapPayload>(FALLBACK_BOOTSTRAP);
+    const settings = useSettings();
+    const { settingsRef, loadConfig } = settings;
+    const [state, setState] = useState<Pick<BootstrapPayload, "clips" | "groups">>(() => ({
+        clips: FALLBACK_BOOTSTRAP.clips,
+        groups: FALLBACK_BOOTSTRAP.groups,
+    }));
     const [selectedGroupId, setSelectedGroupId] = useState<number | null>(() => {
         const saved = localStorage.getItem("trayclip-selected-group");
         if (saved === null || saved === "null") return null;
@@ -53,7 +57,6 @@ export function useAppData() {
     });
     const [scrollResetKey, setScrollResetKey] = useState(0);
     const initialLoadDone = useRef(false);
-    const settingsRef = useRef(state.settings);
     const selectedGroupIdRef = useRef(selectedGroupId);
     const isDragging = useRef(false);
     const clipsPageRef = useRef(1);
@@ -64,7 +67,6 @@ export function useAppData() {
     const clipsTypeRef = useRef<ClipTypeFilter>(typeFilter);
 
     // Keep refs in sync
-    useEffect(() => { settingsRef.current = state.settings; }, [state.settings]);
     useEffect(() => {
         selectedGroupIdRef.current = selectedGroupId;
         localStorage.setItem("trayclip-selected-group", String(selectedGroupId));
@@ -79,13 +81,6 @@ export function useAppData() {
     }, []);
 
     // --- Data loading ---
-    const loadConfig = useCallback(async () => {
-        try {
-            const cfg = await getConfig();
-            setState((prev) => ({ ...prev, ...cfg }));
-        } catch { /* ignore */ }
-    }, []);
-
     const loadGroups = useCallback(async () => {
         try {
             const groups = await listGroups();
@@ -172,15 +167,15 @@ export function useAppData() {
         clipsLoadingRef.current = true;
         for (let i = 0; i < 3; i++) {
             try {
-                const [cfg, groups, clips] = await Promise.all([
-                    getConfig(),
+                const [, groups, clips] = await Promise.all([
+                    loadConfig(),
                     listGroups(),
                     listClips(clipsQuery(1, selectedGroupIdRef.current, clipsKeywordRef.current, CLIP_TYPE_FILTER_VALUES[clipsTypeRef.current])),
                 ]);
                 if (requestId !== clipsRequestIdRef.current) return;
                 clipsPageRef.current = 1;
                 clipsHasMoreRef.current = clips.has_more;
-                setState({ ...cfg, groups, clips });
+                setState({ groups, clips });
                 setLoadedClipsKeyword(clipsKeywordRef.current);
                 clipsLoadingRef.current = false;
                 return;
@@ -189,7 +184,7 @@ export function useAppData() {
             }
         }
         if (requestId === clipsRequestIdRef.current) clipsLoadingRef.current = false;
-    }, []);
+    }, [loadConfig]);
 
     // Startup: load everything, then show window
     useEffect(() => {
@@ -214,17 +209,6 @@ export function useAppData() {
         });
         return () => { cancelled = true; unlisten?.(); };
     }, [loadClips]);
-
-    // --- Settings ---
-    const saveSettings = useCallback(async (next: AppSettings) => {
-        try {
-            setState((current) => ({ ...current, settings: next }));
-            const updated = await updateSettings(next);
-            setState((current) => ({ ...current, settings: updated }));
-        } catch (e) {
-            console.error("[TrayClip] saveSettings failed:", e);
-        }
-    }, []);
 
     // --- CRUD ---
     const createGroup = useCallback(async (name: string) => {
@@ -308,7 +292,7 @@ export function useAppData() {
     }, [loadClips]);
 
     return {
-        state,
+        state: { ...state, ...settings.config },
         selectedGroupId,
         setSelectedGroupId,
         typeFilter,
@@ -319,12 +303,15 @@ export function useAppData() {
         initialLoadDone,
         settingsRef,
         isDragging,
-        loadConfig,
         loadClips,
         loadMoreClips,
         reloadLoadedClips,
         loadAll,
-        saveSettings,
+        saveSettings: settings.saveSettings,
+        saveExclusions: settings.saveExclusions,
+        saveHotkey: settings.saveHotkey,
+        saveError: settings.saveError,
+        dismissSaveError: settings.dismissSaveError,
         createGroup,
         renameGroup,
         deleteGroupConfirmed,

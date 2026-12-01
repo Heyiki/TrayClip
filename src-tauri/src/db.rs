@@ -138,6 +138,12 @@ fn mark_schema_version(conn: &Connection) -> anyhow::Result<()> {
 }
 
 fn ensure_defaults(conn: &Connection) -> anyhow::Result<()> {
+    if conn.prepare("SELECT excluded_apps FROM app_settings LIMIT 0").is_err() {
+        conn.execute("ALTER TABLE app_settings ADD COLUMN excluded_apps TEXT NOT NULL DEFAULT '[]'", [])?;
+    }
+    if conn.prepare("SELECT source_identity FROM clips LIMIT 0").is_err() {
+        conn.execute("ALTER TABLE clips ADD COLUMN source_identity TEXT", [])?;
+    }
     // Migration: add close_behavior column if missing
     let has_column: bool = conn
         .prepare("SELECT close_behavior FROM app_settings LIMIT 0")
@@ -244,7 +250,7 @@ fn normalize_quick_paste(value: i64) -> i64 {
 
 pub fn load_settings(conn: &Connection) -> anyhow::Result<AppSettings> {
     let result = conn.query_row(
-        "SELECT retention_limit, launch_on_startup, pause_capture, locale, accessibility_prompted, close_behavior, panel_position, quick_paste, url_toast, llm_config FROM app_settings WHERE id = 1",
+        "SELECT retention_limit, launch_on_startup, pause_capture, locale, accessibility_prompted, close_behavior, panel_position, quick_paste, url_toast, llm_config, excluded_apps FROM app_settings WHERE id = 1",
         [],
         |row| {
             let llm_json: String = row.get(9)?;
@@ -253,6 +259,7 @@ pub fn load_settings(conn: &Connection) -> anyhow::Result<AppSettings> {
                 retention_limit: clamp_retention_limit(row.get(0)?),
                 launch_on_startup: row.get::<_, i64>(1)? == 1,
                 pause_capture: row.get::<_, i64>(2)? == 1,
+                excluded_apps: parse_json_column(row, 10)?,
                 locale: row.get(3)?,
                 accessibility_prompted: row.get::<_, i64>(4)? == 1,
                 close_behavior: row.get(5)?,
@@ -271,6 +278,8 @@ pub fn load_settings(conn: &Connection) -> anyhow::Result<AppSettings> {
 }
 
 pub fn save_settings(conn: &Connection, settings: &AppSettings) -> anyhow::Result<(AppSettings, Vec<String>)> {
+    crate::source_app::validate_exclusions(&settings.excluded_apps)?;
+    let excluded_apps = serde_json::to_string(&settings.excluded_apps)?;
     let llm_config = LlmConfigStore {
         enabled: settings.llm_enabled,
         api_url: settings.llm_api_url.clone(),
@@ -282,11 +291,18 @@ pub fn save_settings(conn: &Connection, settings: &AppSettings) -> anyhow::Resul
     let retention_limit = clamp_retention_limit(settings.retention_limit);
     let llm_json = serde_json::to_string(&llm_config)?;
     conn.execute(
-        "UPDATE app_settings SET retention_limit = ?1, launch_on_startup = ?2, pause_capture = ?3, locale = ?4, accessibility_prompted = ?5, close_behavior = ?6, panel_position = ?7, quick_paste = ?8, url_toast = ?9, llm_config = ?10 WHERE id = 1",
-        params![retention_limit, settings.launch_on_startup as i64, settings.pause_capture as i64, settings.locale, settings.accessibility_prompted as i64, settings.close_behavior, settings.panel_position, quick_paste, settings.url_toast as i64, llm_json],
+        "UPDATE app_settings SET retention_limit = ?1, launch_on_startup = ?2, pause_capture = ?3, locale = ?4, accessibility_prompted = ?5, close_behavior = ?6, panel_position = ?7, quick_paste = ?8, url_toast = ?9, llm_config = ?10, excluded_apps = ?11 WHERE id = 1",
+        params![retention_limit, settings.launch_on_startup as i64, settings.pause_capture as i64, settings.locale, settings.accessibility_prompted as i64, settings.close_behavior, settings.panel_position, quick_paste, settings.url_toast as i64, llm_json, excluded_apps],
     )?;
     let removed_images = cleanup_overflow(conn, retention_limit)?;
     Ok((load_settings(conn)?, removed_images))
+}
+
+pub fn save_capture_exclusions(conn: &Connection, apps: &[crate::models::SourceApp]) -> anyhow::Result<()> {
+    crate::source_app::validate_exclusions(apps)?;
+    let json = serde_json::to_string(apps)?;
+    conn.execute("UPDATE app_settings SET excluded_apps = ?1 WHERE id = 1", [json])?;
+    Ok(())
 }
 
 pub fn list_hotkeys(conn: &Connection) -> anyhow::Result<Vec<HotkeySetting>> {
@@ -389,7 +405,14 @@ pub const LIST_PREVIEW_CHARS: usize = 600;
 /// Every column of `clips`, in the order `map_clip` consumes. The startup check and the
 /// single-row read both build their SQL from this list, so a new column is declared once and
 /// the validation can never check a different shape than the code actually reads.
-const CLIP_COLUMNS: &str = "id, content_type, plain_text, rich_text, summary, image_path, file_paths_json, source_app, is_pinned, is_truncated, group_id, created_at, updated_at, last_used_at, content_hash, position_updated_at";
+const CLIP_COLUMNS: &str = "id, content_type, plain_text, rich_text, summary, image_path, file_paths_json, source_app, is_pinned, is_truncated, group_id, created_at, updated_at, last_used_at, content_hash, position_updated_at, source_identity";
+
+fn parse_json_column<T: serde::de::DeserializeOwned>(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<T> {
+    let json: Option<String> = row.get(index)?;
+    serde_json::from_str(json.as_deref().unwrap_or("null")).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, Box::new(error))
+    })
+}
 
 fn parse_content_type(raw: &str) -> ClipContentType {
     match raw {
@@ -417,6 +440,7 @@ fn map_clip(row: &rusqlite::Row<'_>) -> rusqlite::Result<ClipRecord> {
         image_path: row.get(5)?,
         file_paths,
         source_app: row.get(7)?,
+        source_identity: parse_json_column(row, 16)?,
         is_pinned: row.get::<_, i64>(8)? == 1,
         is_truncated: row.get::<_, i64>(9)? == 1,
         group_id: row.get(10)?,
@@ -451,6 +475,7 @@ fn map_clip_list_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<ClipListItem>
         image_path: row.get(4)?,
         file_paths,
         source_app: row.get(6)?,
+        source_identity: parse_json_column(row, 14)?,
         is_pinned: row.get::<_, i64>(7)? == 1,
         is_truncated: row.get::<_, i64>(8)? == 1,
         group_id: row.get(9)?,
@@ -488,7 +513,7 @@ pub fn get_clip_by_id(conn: &Connection, clip_id: i64) -> anyhow::Result<ClipRec
 /// Column order is what `map_clip_list_item` reads.
 fn clip_list_columns() -> String {
     format!(
-        "id, content_type, substr(COALESCE(plain_text, ''), 1, {}), summary, image_path, file_paths_json, source_app, is_pinned, is_truncated, group_id, created_at, updated_at, last_used_at, (instr(COALESCE(plain_text, ''), 'http://') > 0 OR instr(COALESCE(plain_text, ''), 'https://') > 0)",
+        "id, content_type, substr(COALESCE(plain_text, ''), 1, {}), summary, image_path, file_paths_json, source_app, is_pinned, is_truncated, group_id, created_at, updated_at, last_used_at, (instr(COALESCE(plain_text, ''), 'http://') > 0 OR instr(COALESCE(plain_text, ''), 'https://') > 0), source_identity",
         LIST_PREVIEW_CHARS + 1
     )
 }
@@ -605,6 +630,7 @@ pub fn ingest_clip(conn: &Connection, settings: &AppSettings, payload: NewClipRe
     let now = Utc::now().to_rfc3339();
     let content_type = content_type_key(&payload.content_type);
     let file_paths_json = serde_json::to_string(&payload.file_paths)?;
+    let source_identity = payload.source_identity.as_ref().map(serde_json::to_string).transpose()?;
     let existing_clip_id: Option<i64> = conn
         .query_row(
             // Older path records hashed their display summary; match the actual paths too.
@@ -622,8 +648,8 @@ pub fn ingest_clip(conn: &Connection, settings: &AppSettings, payload: NewClipRe
             Some(source)
         };
         conn.execute(
-            "UPDATE clips SET plain_text = ?1, rich_text = ?2, summary = ?3, image_path = ?4, file_paths_json = ?5, source_app = COALESCE(?6, source_app), is_truncated = ?7, updated_at = ?8, position_updated_at = ?8, content_hash = ?10 WHERE id = ?9",
-            params![payload.plain_text, payload.rich_text, payload.summary, payload.image_path, file_paths_json, source_app, payload.is_truncated as i64, now, clip_id, payload.content_hash],
+            "UPDATE clips SET plain_text = ?1, rich_text = ?2, summary = ?3, image_path = ?4, file_paths_json = ?5, source_app = COALESCE(?6, source_app), source_identity = CASE WHEN ?6 IS NULL THEN source_identity ELSE ?11 END, is_truncated = ?7, updated_at = ?8, position_updated_at = ?8, content_hash = ?10 WHERE id = ?9",
+            params![payload.plain_text, payload.rich_text, payload.summary, payload.image_path, file_paths_json, source_app, payload.is_truncated as i64, now, clip_id, payload.content_hash, source_identity],
         )?;
         conn.execute(
             "DELETE FROM clips WHERE content_type = ?1 AND content_hash = ?2 AND id != ?3",
@@ -634,8 +660,8 @@ pub fn ingest_clip(conn: &Connection, settings: &AppSettings, payload: NewClipRe
     }
 
     conn.execute(
-        "INSERT INTO clips(content_type, plain_text, rich_text, summary, image_path, file_paths_json, source_app, is_pinned, is_truncated, group_id, created_at, updated_at, last_used_at, content_hash, position_updated_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, NULL, ?9, ?9, NULL, ?10, ?9)",
-        params![content_type, payload.plain_text, payload.rich_text, payload.summary, payload.image_path, serde_json::to_string(&payload.file_paths)?, payload.source_app, payload.is_truncated as i64, now, payload.content_hash],
+        "INSERT INTO clips(content_type, plain_text, rich_text, summary, image_path, file_paths_json, source_app, is_pinned, is_truncated, group_id, created_at, updated_at, last_used_at, content_hash, position_updated_at, source_identity) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, NULL, ?9, ?9, NULL, ?10, ?9, ?11)",
+        params![content_type, payload.plain_text, payload.rich_text, payload.summary, payload.image_path, serde_json::to_string(&payload.file_paths)?, payload.source_app, payload.is_truncated as i64, now, payload.content_hash, source_identity],
     )?;
     let images = cleanup_overflow(conn, settings.retention_limit)?;
     Ok(images)
@@ -675,6 +701,58 @@ pub fn mark_clip_used(conn: &Connection, clip_id: i64) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn saving_capture_exclusions_preserves_other_settings_and_rejects_invalid_rules() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize_database(&conn).unwrap();
+        let mut original = load_settings(&conn).unwrap();
+        original.retention_limit = 350;
+        original.llm_model = "keep-model".into();
+        save_settings(&conn, &original).unwrap();
+        let apps: Vec<crate::models::SourceApp> = serde_json::from_value(serde_json::json!([{
+            "platform": "windows", "identifier": "C:\\Apps\\Vault.exe", "name": "Vault"
+        }])).unwrap();
+        save_capture_exclusions(&conn, &apps).unwrap();
+        let saved = load_settings(&conn).unwrap();
+        assert_eq!(saved.retention_limit, 350);
+        assert_eq!(saved.llm_model, "keep-model");
+        assert_eq!(saved.excluded_apps, apps);
+        let mut invalid = apps.clone();
+        invalid[0].identifier = "Vault.exe".into();
+        assert!(save_capture_exclusions(&conn, &invalid).is_err());
+        assert_eq!(load_settings(&conn).unwrap().excluded_apps, apps);
+    }
+
+    #[test]
+    fn capture_exclusions_survive_settings_save_and_database_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.db");
+        let conn = Connection::open(&path).unwrap();
+        initialize_database(&conn).unwrap();
+        let mut json = serde_json::to_value(load_settings(&conn).unwrap()).unwrap();
+        let apps = serde_json::json!([{
+            "platform": "windows", "identifier": "C:\\Apps\\Vault.exe", "name": "Vault"
+        }]);
+        json["excluded_apps"] = apps.clone();
+        let settings = serde_json::from_value(json).unwrap();
+        save_settings(&conn, &settings).unwrap();
+        drop(conn);
+        let conn = Connection::open(path).unwrap();
+        initialize_database(&conn).unwrap();
+        assert_eq!(serde_json::to_value(load_settings(&conn).unwrap()).unwrap()["excluded_apps"], apps);
+    }
+
+    #[test]
+    fn old_database_migrates_capture_exclusions_without_deleting_history() {
+        let conn = setup_app_conn();
+        insert_clip(&conn, 1, None, "2024-01-01T00:00:00Z");
+        conn.execute_batch("ALTER TABLE app_settings DROP COLUMN excluded_apps; ALTER TABLE clips DROP COLUMN source_identity;").unwrap();
+        initialize_database(&conn).unwrap();
+        assert_eq!(serde_json::to_value(load_settings(&conn).unwrap()).unwrap()["excluded_apps"], serde_json::json!([]));
+        let identity: Option<String> = conn.query_row("SELECT source_identity FROM clips WHERE id = 1", [], |row| row.get(0)).unwrap();
+        assert_eq!(identity, None);
+    }
+
     fn setup_app_conn() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
@@ -684,6 +762,7 @@ mod tests {
                 retention_limit INTEGER NOT NULL,
                 launch_on_startup INTEGER NOT NULL,
                 pause_capture INTEGER NOT NULL,
+                excluded_apps TEXT NOT NULL DEFAULT '[]',
                 locale TEXT NOT NULL,
                 accessibility_prompted INTEGER NOT NULL,
                 close_behavior TEXT NOT NULL DEFAULT 'hide',
@@ -701,6 +780,7 @@ mod tests {
                 image_path TEXT,
                 file_paths_json TEXT NOT NULL DEFAULT '[]',
                 source_app TEXT NOT NULL DEFAULT '—',
+                source_identity TEXT,
                 is_pinned INTEGER NOT NULL DEFAULT 0,
                 is_truncated INTEGER NOT NULL DEFAULT 0,
                 group_id INTEGER,
@@ -968,18 +1048,27 @@ mod tests {
             image_path: None,
             file_paths: Vec::new(),
             source_app: "WXWork".into(),
+            source_identity: Some(crate::models::SourceApp {
+                platform: crate::models::AppPlatform::Windows,
+                identifier: "C:\\Apps\\WXWork.exe".into(), name: "WXWork".into(),
+            }),
             is_truncated: false,
             content_hash: "source-test-hash".into(),
         };
         ingest_clip(&conn, &settings, payload.clone()).unwrap();
+        let identity = payload.source_identity.take();
+        assert_eq!(page_of_one(&conn).source_identity, identity);
+        assert_eq!(get_clip_by_id(&conn, page_of_one(&conn).id).unwrap().source_identity, identity);
         for owner in ["—", "", "  ", "trayclip", "TrayClip"] {
             payload.source_app = owner.into();
             ingest_clip(&conn, &settings, payload.clone()).unwrap();
             assert_eq!(page_of_one(&conn).source_app, "WXWork", "owner: {owner}");
+            assert_eq!(page_of_one(&conn).source_identity, identity);
         }
         payload.source_app = "Notepad".into();
         ingest_clip(&conn, &settings, payload).unwrap();
         assert_eq!(page_of_one(&conn).source_app, "Notepad");
+        assert_eq!(page_of_one(&conn).source_identity, None);
     }
 
     #[test]
@@ -1008,6 +1097,7 @@ mod tests {
             image_path: None,
             file_paths: paths,
             source_app: "Editor".into(),
+            source_identity: None,
             is_truncated: false,
             content_hash: "legacy-summary-dependent-hash".into(),
         };

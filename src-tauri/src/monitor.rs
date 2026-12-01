@@ -2,7 +2,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use clipboard_master::{ClipboardHandler, CallbackResult, Master};
 
-use crate::{app_state::AppState, clipboard, commands, db, source_app};
+use crate::{app_state::AppState, clipboard, commands, db, managed_images, source_app};
 
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
@@ -23,14 +23,51 @@ fn extract_url(text: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn try_read_clipboard(state: &AppState) -> Option<(String, crate::models::NewClipRecord)> {
+fn try_read_clipboard(state: &AppState) -> Option<clipboard::ClipboardCapture> {
     let mut cb = state.clipboard.try_lock()?;
     clipboard::read_clipboard_with_state(&state.paths, &mut cb).ok().flatten()
 }
 
 #[cfg(not(target_os = "linux"))]
-fn try_read_clipboard(state: &AppState) -> Option<(String, crate::models::NewClipRecord)> {
+fn try_read_clipboard(state: &AppState) -> Option<clipboard::ClipboardCapture> {
     clipboard::read_clipboard(&state.paths).ok().flatten()
+}
+
+fn peek_signature(state: &AppState) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut cb = state.clipboard.try_lock()?;
+        clipboard::peek_signature_with_state(&state.paths, &mut cb).ok().flatten()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        clipboard::peek_clipboard_signature(&state.paths).ok().flatten()
+    }
+}
+
+fn read_permitted<T>(
+    excluded: bool,
+    skipped_signature: &mut Option<Option<String>>,
+    peek: impl FnOnce() -> Option<String>,
+    read: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    if excluded || skipped_signature.is_some() {
+        let signature = peek();
+        if excluded {
+            *skipped_signature = Some(signature);
+            return None;
+        }
+        if skipped_signature == &Some(None) {
+            *skipped_signature = Some(signature);
+            return None;
+        }
+        // Focus changes or removing a rule must not capture the skipped clipboard later.
+        if signature.is_none() || Some(signature) == *skipped_signature {
+            return None;
+        }
+        *skipped_signature = None;
+    }
+    read()
 }
 
 struct Monitor<R: Runtime> {
@@ -38,6 +75,7 @@ struct Monitor<R: Runtime> {
     paused: bool,
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     last_toast_seq: u32,
+    skipped_signature: Option<Option<String>>,
 }
 
 impl<R: Runtime> ClipboardHandler for Monitor<R> {
@@ -53,7 +91,7 @@ impl<R: Runtime> ClipboardHandler for Monitor<R> {
         // First change after resume: just sync signature, skip processing
         if self.paused {
             self.paused = false;
-            if let Some((sig, _)) = try_read_clipboard(&state) {
+            if let Some(sig) = peek_signature(&state) {
                 *state.last_clip_signature.lock() = Some(sig);
             }
             #[cfg(target_os = "windows")]
@@ -61,12 +99,39 @@ impl<R: Runtime> ClipboardHandler for Monitor<R> {
             return CallbackResult::Next;
         }
 
-        let Some((signature, mut clip)) = try_read_clipboard(&state) else {
+        let revision = source_app::clipboard_revision();
+        let source = source_app::detect();
+        let excluded = source_app::is_excluded(source.as_ref(), &settings.excluded_apps);
+        let capture = read_permitted(excluded, &mut self.skipped_signature, || peek_signature(&state), || {
+            let capture = try_read_clipboard(&state)?;
+            // Discard a read if the clipboard or its source changed before it completed.
+            // Images stay in memory until this check passes.
+            if source_app::clipboard_revision() != revision || source_app::detect() != source {
+                return None;
+            }
+            Some(capture)
+        });
+        if excluded {
+            *state.last_clip_signature.lock() = self.skipped_signature.clone().flatten();
+            #[cfg(target_os = "windows")]
+            { self.last_toast_seq = unsafe { GetClipboardSequenceNumber() }; }
+        }
+        let Some(capture) = capture else {
             return CallbackResult::Next;
         };
-
-        if let Some(name) = source_app::detect() {
-            clip.source_app = name;
+        // Keep rule updates from crossing persistence of a capture already in flight.
+        let current_settings = state.settings.read();
+        if source_app::is_excluded(source.as_ref(), &current_settings.excluded_apps) {
+            self.skipped_signature = Some(Some(capture.signature.clone()));
+            *state.last_clip_signature.lock() = Some(capture.signature);
+            return CallbackResult::Next;
+        }
+        let Ok((signature, mut clip)) = capture.persist(&state.paths) else {
+            return CallbackResult::Next;
+        };
+        if let Some(source) = source {
+            clip.source_app = source.name.clone();
+            clip.source_identity = Some(source);
         }
 
         let mut last_signature = state.last_clip_signature.lock();
@@ -112,7 +177,7 @@ impl<R: Runtime> ClipboardHandler for Monitor<R> {
                     // Paths come from the database (pruned rows), so deletion goes through
                     // the images-dir allowlist like every other cleanup path - and through the
                     // lock that keeps a running backup from losing files.
-                    commands::remove_managed_images(&state, cleanup_images);
+                    managed_images::remove_managed_images(&state, cleanup_images);
                     *last_signature = Some(signature);
                     let _ = self.app.emit("clips://updated", ());
                 }
@@ -136,6 +201,7 @@ pub fn spawn_clipboard_monitor<R: Runtime>(app: AppHandle<R>) {
         app,
         paused: false,
         last_toast_seq: 0,
+        skipped_signature: None,
     };
 
     std::thread::spawn(move || {
@@ -144,4 +210,46 @@ pub fn spawn_clipboard_monitor<R: Runtime>(app: AppHandle<R>) {
             eprintln!("[clipboard-monitor] stopped: {}", e);
         }
     });
+}
+
+#[cfg(test)]
+mod capture_exclusion_tests {
+    use super::read_permitted;
+
+    #[test]
+    fn excluded_content_never_reaches_reader_or_persistence() {
+        let mut skipped = None;
+        let result: Option<()> = read_permitted(true, &mut skipped, || Some("private-image".into()), || {
+            panic!("excluded content must not be read or persisted")
+        });
+        assert_eq!(result, None);
+        assert_eq!(skipped, Some(Some("private-image".into())));
+    }
+
+    #[test]
+    fn skipped_content_is_not_recaptured_after_switching_app_or_removing_rule() {
+        let mut skipped = Some(Some("private-text".into()));
+        let result: Option<()> = read_permitted(false, &mut skipped, || Some("private-text".into()), || {
+            panic!("unchanged skipped content must stay excluded")
+        });
+        assert_eq!(result, None);
+        assert_eq!(read_permitted(false, &mut skipped, || None, || Some("unreadable")), None);
+        assert_eq!(read_permitted(false, &mut skipped, || Some("new-copy".into()), || Some("allowed")), Some("allowed"));
+        assert_eq!(skipped, None);
+    }
+
+    #[test]
+    fn allowed_capture_without_skipped_content_uses_existing_reader() {
+        let mut skipped = None;
+        assert_eq!(read_permitted(false, &mut skipped, || panic!("no extra peek needed"), || Some("allowed")), Some("allowed"));
+    }
+
+    #[test]
+    fn unreadable_excluded_clipboard_is_not_captured_after_source_changes() {
+        let mut skipped = None;
+        assert_eq!(read_permitted(true, &mut skipped, || None, || Some("must not read")), None);
+        assert_eq!(read_permitted(false, &mut skipped, || Some("private".into()), || Some("must not read")), None);
+        assert_eq!(read_permitted(false, &mut skipped, || Some("private".into()), || Some("must not read")), None);
+        assert_eq!(read_permitted(false, &mut skipped, || Some("new".into()), || Some("allowed")), Some("allowed"));
+    }
 }

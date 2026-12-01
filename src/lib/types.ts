@@ -3,6 +3,12 @@ export type ClipContentType = "plain_text" | "rich_text" | "image" | "file_paths
 /** The type filter offered by the list header. "text" covers both stored text types. */
 export type ClipTypeFilter = "all" | "text" | "image" | "file";
 
+export interface SourceApp {
+  platform: "windows" | "macos" | "linux";
+  identifier: string;
+  name: string;
+}
+
 /**
  * One row of the history list. `preview` is the only text the backend sends: a page of
  * large clips would otherwise serialize megabytes over IPC on every refresh. Full text is
@@ -19,6 +25,7 @@ export interface ClipListItem {
   image_path: string | null;
   file_paths: string[];
   source_app: string;
+  source_identity?: SourceApp | null;
   is_pinned: boolean;
   is_truncated: boolean;
   group_id: number | null;
@@ -40,6 +47,7 @@ export interface AppSettings {
   retention_limit: number;
   launch_on_startup: boolean;
   pause_capture: boolean;
+  excluded_apps: SourceApp[];
   locale: string;
   accessibility_prompted: boolean;
   close_behavior: "hide" | "exit" | "ask";

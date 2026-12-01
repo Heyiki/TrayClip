@@ -16,6 +16,7 @@ interface ClipListProps {
     onPinToggle: (clipId: number, pinned: boolean) => void;
     onMoveGroup: (clipId: number, groupId: number | null) => void;
     onDelete: (clipId: number) => void;
+    onExcludeApp?: (app: import("@/lib/types").SourceApp) => void;
     onLoadMore?: () => Promise<void>;
     scrollResetKey: number;
     searchNavigationReady?: boolean;
@@ -34,6 +35,7 @@ export function ClipList({
                              onPinToggle,
                              onMoveGroup,
                              onDelete,
+                             onExcludeApp,
                              onLoadMore,
                              scrollResetKey,
                              searchNavigationReady = true,
@@ -240,6 +242,7 @@ export function ClipList({
                                     onPinToggle={onPinToggle}
                                     onMoveGroup={onMoveGroup}
                                     onDelete={onDelete}
+                                    onExcludeApp={onExcludeApp}
                                 />
                             </div>
                         ))}

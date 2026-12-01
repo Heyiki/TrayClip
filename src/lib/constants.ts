@@ -9,6 +9,7 @@ export const FALLBACK_BOOTSTRAP: BootstrapPayload = {
         retention_limit: 200,
         launch_on_startup: false,
         pause_capture: false,
+        excluded_apps: [],
         locale: "zh-CN",
         accessibility_prompted: false,
         close_behavior: "hide",

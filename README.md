@@ -41,6 +41,7 @@ English | [简体中文](README_ZH.md)
 
 - Retention limit: 5 to 10000
 - Pause clipboard capture
+- Capture exclusions: add or remove applications, or exclude a recognized source from a record's context menu
 - Copy after behavior: None / Quick paste / Hide window
 - URL toast
 - Launch on startup
@@ -48,6 +49,15 @@ English | [简体中文](README_ZH.md)
 - Window position: center of screen / follow mouse
 - AI enhancement: API URL, API Key, model name, AI translation
 - Hotkeys: customizable for the main window
+
+## Capture Exclusions
+
+In Settings, add a full executable path on Windows/Linux or a Bundle ID on macOS.
+Windows/Linux also offer a file picker. Rules take effect when saved and do not delete existing
+records. Older records without a stored application identity cannot be used to create a rule.
+Windows matches the clipboard owner's executable path; macOS/Linux use the foreground app as
+a best-effort source, and Wayland usually cannot identify it. Unknown sources are still captured.
+This is not a guarantee against recording all sensitive content; pause capture for sensitive work.
 
 ## Hotkeys
 

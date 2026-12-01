@@ -3,8 +3,7 @@ import type { HotkeyActionKey } from "@/lib/types";
 import { useTranslation } from "@/lib/i18n";
 import { unregisterAllShortcuts, reloadGlobalShortcuts } from "@/lib/api";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-
-const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform ?? navigator.userAgent);
+import { isMac } from "@/lib/platform";
 
 const DEFAULT_HOTKEYS: Record<HotkeyActionKey, string> = {
   open_main_window: isMac ? "Ctrl+P" : "Ctrl+Shift+V",

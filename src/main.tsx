@@ -3,12 +3,13 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { I18nProvider } from "./lib/i18n";
 import App from "./App";
 import UrlToast from "./UrlToast";
+import { isMac } from "./lib/platform";
 import "./index.css";
 
 const label = getCurrentWindow().label;
 
 // Add platform class for macOS-specific styling (e.g. window border-radius)
-if (/Mac|iPhone|iPad/.test(navigator.platform ?? navigator.userAgent)) {
+if (isMac) {
     document.documentElement.classList.add("is-mac");
 }
 

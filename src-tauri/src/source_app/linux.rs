@@ -1,6 +1,7 @@
 use std::process::Command;
+use crate::models::{AppPlatform, SourceApp};
 
-pub fn detect() -> Option<String> {
+pub fn detect() -> Option<SourceApp> {
     // X11 exposes the active window and its PID through EWMH properties.
     // Wayland environments normally do not expose this information; in that
     // case xprop is unavailable or returns no window and capture continues.
@@ -31,5 +32,8 @@ pub fn detect() -> Option<String> {
         .ok()?;
     let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
     let name = comm.trim().to_string();
-    (!name.is_empty()).then_some(name)
+    let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    (!name.is_empty()).then_some(SourceApp {
+        platform: AppPlatform::Linux, identifier: path.to_string_lossy().into_owned(), name,
+    })
 }

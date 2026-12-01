@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
-import {
-  updateHotkey,
-} from "@/lib/api";
-import type { ClipGroup, ClipTypeFilter, TabKey } from "@/lib/types";
+import type { ClipGroup, ClipTypeFilter, SourceApp, TabKey } from "@/lib/types";
+import { sameSourceApp } from "@/lib/capture-exclusions";
 import { useTranslation } from "@/lib/i18n";
 import { useConfirmDialog } from "@/hooks/useConfirmDialog";
 import { useAppData } from "@/hooks/useAppData";
@@ -16,7 +14,7 @@ import { GroupBar } from "@/components/GroupBar";
 import { ClipList } from "@/components/ClipList";
 import { ClipTypeToken } from "@/components/ClipTypeToken";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { SettingsPanel } from "@/components/SettingsPanel";
+import { SettingsPanel, type SettingsCategory } from "@/components/SettingsPanel";
 import { Card } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useUpdater } from "@/hooks/useUpdater";
@@ -68,6 +66,23 @@ export default function App() {
   const updater = useUpdater();
   const { confirm, setConfirm, handleConfirm, handleCancel } = useConfirmDialog();
   const handleWindowClose = useCloseWindowAction(data.settingsRef, setConfirm, t);
+  const [exclusionError, setExclusionError] = useState<string | null>(null);
+  const saveExclusions = data.saveExclusions;
+  const excludeApp = useCallback((app: SourceApp) => {
+    setConfirm({
+      message: t.confirmExcludeApp(app.name),
+      onConfirm: async () => {
+        const apps = data.settingsRef.current.excluded_apps;
+        if (apps.some(existing => sameSourceApp(existing, app))) return;
+        try {
+          await saveExclusions([...apps, app]);
+          setExclusionError(null);
+        } catch {
+          setExclusionError(t.exclusionsSaveFailed);
+        }
+      },
+    });
+  }, [data.settingsRef, saveExclusions, setConfirm, t]);
 
   // UI state
   const [search, setSearch] = useState("");
@@ -75,6 +90,7 @@ export default function App() {
   const [searchResetKey, setSearchResetKey] = useState(0);
   const previousQueryRef = useRef("");
   const [activeTab, setActiveTab] = useState<TabKey>("clips");
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>("general");
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     return (localStorage.getItem("trayclip-theme") as "light" | "dark") || "light";
   });
@@ -255,6 +271,7 @@ export default function App() {
                     onPinToggle={data.handlePinToggle}
                     onMoveGroup={data.handleMoveGroup}
                     onDelete={handleDeleteClip}
+                    onExcludeApp={excludeApp}
                     onLoadMore={data.loadMoreClips}
                     filtered={filterActive}
                     onClearFilters={clearFilters}
@@ -263,19 +280,19 @@ export default function App() {
           ) : null}
 
           {data.loaded && activeTab === "settings" ? (
-              <ScrollArea className="flex-1">
-                <SettingsPanel
-                    settings={data.state.settings}
-                    hotkeys={data.state.hotkeys}
-                    onSettingsChange={data.saveSettings}
-                    onHotkeyChange={(actionKey, hotkeyValue) =>
-                        void updateHotkey(actionKey, hotkeyValue).then(() => data.loadConfig())
-                    }
-                    onBackup={() => void data.handleBackup()}
-                    onRestore={() => handleRestore()}
-                    onClearHistory={() => handleClearHistory()}
-                />
-              </ScrollArea>
+              <SettingsPanel
+                  category={settingsCategory}
+                  onCategoryChange={setSettingsCategory}
+                  onBack={() => setActiveTab("clips")}
+                  settings={data.state.settings}
+                  hotkeys={data.state.hotkeys}
+                  onSettingsChange={data.saveSettings}
+                  onExclusionsChange={saveExclusions}
+                  onHotkeyChange={data.saveHotkey}
+                  onBackup={() => void data.handleBackup()}
+                  onRestore={() => handleRestore()}
+                  onClearHistory={() => handleClearHistory()}
+              />
           ) : null}
 
           {data.loaded && activeTab === "about" ? <AboutPanel /> : null}
@@ -288,6 +305,8 @@ export default function App() {
             onOpenChange={updater.setOpen}
         />
         <Toast message={updater.notice} onDismiss={updater.dismissNotice} />
+        <Toast message={exclusionError} onDismiss={() => setExclusionError(null)} />
+        <Toast message={data.saveError ? t.settingsSaveFailed : null} onDismiss={data.dismissSaveError} />
         {/* Confirm Dialog */}
         {confirm ? (
             <ConfirmDialog

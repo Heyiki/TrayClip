@@ -1,4 +1,5 @@
 use std::path::Path;
+use crate::models::{AppPlatform, SourceApp};
 
 use windows_sys::Win32::{
     Foundation::CloseHandle,
@@ -9,7 +10,7 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::GetWindowThreadProcessId,
 };
 
-pub fn detect() -> Option<String> {
+pub fn detect() -> Option<SourceApp> {
     let owner = unsafe { GetClipboardOwner() };
     if owner.is_null() {
         return None;
@@ -26,7 +27,7 @@ pub fn detect() -> Option<String> {
         return None;
     }
 
-    let mut buffer = vec![0u16; 1024];
+    let mut buffer = vec![0u16; 32768];
     let mut length = buffer.len() as u32;
     let ok = unsafe { QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length) };
     unsafe { CloseHandle(process) };
@@ -36,5 +37,7 @@ pub fn detect() -> Option<String> {
 
     let path = String::from_utf16_lossy(&buffer[..length as usize]);
     let name = Path::new(&path).file_stem()?.to_string_lossy().trim().to_string();
-    (!name.is_empty()).then_some(name)
+    (!name.is_empty()).then_some(SourceApp {
+        platform: AppPlatform::Windows, identifier: path, name,
+    })
 }

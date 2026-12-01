@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
-import type { AppSettings, HotkeyActionKey, HotkeySetting } from "@/lib/types";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Tabs } from "radix-ui";
+import { ArrowLeft, RotateCcw } from "lucide-react";
+import type { AppSettings, HotkeyActionKey, HotkeySetting, QuickPasteBehavior, SourceApp } from "@/lib/types";
+import { CaptureExclusions } from "@/components/CaptureExclusions";
 import { useTranslation, type Locale } from "@/lib/i18n";
-import { Card } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { DebouncedInput } from "@/components/DebouncedInput";
@@ -15,24 +16,38 @@ import {
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { HotkeyRecorder, DEFAULT_HOTKEYS } from "@/components/HotkeyRecorder";
-import type { QuickPasteBehavior } from "@/lib/types";
+import { isWindows } from "@/lib/platform";
 
-const isWindows = typeof navigator !== "undefined" && /Win/.test(navigator.platform ?? navigator.userAgent);
+export type SettingsCategory = "general" | "clipboard" | "ai" | "data";
 
 interface SettingsPanelProps {
   settings: AppSettings;
   hotkeys: HotkeySetting[];
-  onSettingsChange: (next: AppSettings) => void;
+  category: SettingsCategory;
+  onCategoryChange: (category: SettingsCategory) => void;
+  onBack: () => void;
+  onSettingsChange: (patch: Partial<AppSettings>) => void;
+  onExclusionsChange: (apps: SourceApp[]) => Promise<void>;
   onHotkeyChange: (actionKey: HotkeyActionKey, hotkeyValue: string) => void;
   onBackup: () => void;
   onRestore: () => void;
   onClearHistory: () => void;
 }
 
+const rowClass = "flex min-h-11 items-center justify-between gap-3 border-b border-border/40 py-1.5";
+const labelClass = "min-w-0 flex-1 text-[13px] leading-5 text-foreground/80";
+const headingClass = "mb-1 mt-4 text-[11px] font-medium text-muted-foreground first:mt-0";
+const panelClass = "min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 outline-none";
+const selectClass = "w-[min(164px,48%)] shrink-0 text-xs";
+
 export function SettingsPanel({
                                 settings,
                                 hotkeys,
+                                category,
+                                onCategoryChange,
+                                onBack,
                                 onSettingsChange,
+                                onExclusionsChange,
                                 onHotkeyChange,
                                 onBackup,
                                 onRestore,
@@ -41,15 +56,21 @@ export function SettingsPanel({
   const { t, locale, setLocale } = useTranslation();
   const hotkeyMap = useMemo(() => new Map(hotkeys.map((h) => [h.action_key, h.hotkey_value])), [hotkeys]);
   const [retentionDraft, setRetentionDraft] = useState(() => String(settings.retention_limit));
+  const rootRef = useRef<HTMLDivElement>(null);
   const quickPasteBehavior = isWindows
       ? settings.quick_paste
-      : settings.quick_paste === 1
-          ? 2
-          : settings.quick_paste;
+      : settings.quick_paste === 1 ? 2 : settings.quick_paste;
 
   useEffect(() => {
     setRetentionDraft(String(settings.retention_limit));
   }, [settings.retention_limit]);
+
+  useLayoutEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      rootRef.current?.querySelector<HTMLElement>("[role='tabpanel'][data-state='active']")?.scrollTo(0, 0);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [category]);
 
   const retentionValue = Math.max(5, Math.min(10000, Number(retentionDraft) || 5));
   const retentionDirty = retentionValue !== settings.retention_limit;
@@ -59,188 +80,48 @@ export function SettingsPanel({
       setRetentionDraft(String(settings.retention_limit));
       return;
     }
-    onSettingsChange({ ...settings, retention_limit: retentionValue });
+    onSettingsChange({ retention_limit: retentionValue });
   };
 
   return (
-      <div className="flex flex-col gap-3 p-3">
-        {/* Data Management */}
-        <Card size="sm" className="border border-border/50 bg-card p-2.5">
-          <h3 className="mb-2 border-l-2 border-foreground/10 pl-2 text-xs font-medium text-foreground/60">
-            {t.dataManagement}
-          </h3>
+      <Tabs.Root ref={rootRef} value={category} onValueChange={value => {
+        // Tabs switch on mouse-down, before the editor's normal blur can flush its draft.
+        if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+        onCategoryChange(value as SettingsCategory);
+      }}
+                 className="flex min-h-0 flex-1 flex-col bg-muted">
+        <div className="flex shrink-0 items-center gap-1 px-3 pb-1 pt-2">
+          <Button variant="ghost" size="icon" className="size-7" title={t.back} aria-label={t.back} onClick={onBack}>
+            <ArrowLeft className="size-4" />
+          </Button>
+          <h2 className="text-sm font-semibold">{t.settings}</h2>
+        </div>
+        <Tabs.List aria-label={t.settingsCategories} className="mx-4 grid shrink-0 grid-cols-4 border-b border-border/60">
+          {([
+            ["general", t.settingsGeneral],
+            ["clipboard", t.settingsClipboard],
+            ["ai", "AI"],
+            ["data", t.settingsData],
+          ] as const).map(([value, label]) => (
+              <Tabs.Trigger key={value} value={value}
+                            className="h-9 min-w-0 border-b-2 border-transparent px-1 text-xs text-muted-foreground outline-none hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.06] data-[state=active]:border-primary data-[state=active]:font-medium data-[state=active]:text-primary">
+                {label}
+              </Tabs.Trigger>
+          ))}
+        </Tabs.List>
 
-          <div className="flex items-center justify-between py-1.5">
-            <label className="text-[13px] text-foreground/80">{t.retentionLimit}</label>
-            <div className="flex items-center gap-1.5">
-              <Input
-                  type="number"
-                  className="w-[72px] text-right text-xs"
-                  min={5}
-                  max={10000}
-                  value={retentionDraft}
-                  onChange={(e) => setRetentionDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      applyRetentionLimit();
-                    } else if (e.key === "Escape") {
-                      setRetentionDraft(String(settings.retention_limit));
-                    }
-                  }}
-              />
-              <Button
-                  variant="outline"
-                  size="sm"
-                  className="px-2 text-[11px]"
-                  disabled={!retentionDirty}
-                  onClick={applyRetentionLimit}
-              >
-                {t.apply}
-              </Button>
-            </div>
+        <Tabs.Content value="general" className={panelClass}>
+          <h3 className={headingClass}>{t.settingsStartupWindow}</h3>
+          <div className={rowClass}>
+            <label className={labelClass} htmlFor="settings-startup">{t.launchOnStartup}</label>
+            <Switch id="settings-startup" checked={settings.launch_on_startup}
+                    onCheckedChange={checked => onSettingsChange({ launch_on_startup: checked })} />
           </div>
-          <Separator />
-
-          <div className="flex items-center justify-between py-1.5">
-            <label className="text-[13px] text-foreground/80">{t.pauseCapture}</label>
-            <Switch
-                checked={settings.pause_capture}
-                onCheckedChange={(checked) => onSettingsChange({ ...settings, pause_capture: checked })}
-            />
-          </div>
-          <Separator />
-
-          <div className="flex items-center justify-between py-1.5">
-            <label className="text-[13px] text-foreground/80">{t.copyAfterBehavior}</label>
-            <Select
-                value={String(quickPasteBehavior)}
-                onValueChange={(v) => onSettingsChange({ ...settings, quick_paste: Number(v) as QuickPasteBehavior })}
-            >
-              <SelectTrigger className="w-[180px] text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="0" className="text-xs">{t.copyAfterNone}</SelectItem>
-                {isWindows ? <SelectItem value="1" className="text-xs">{t.copyAfterQuickPaste}</SelectItem> : null}
-                <SelectItem value="2" className="text-xs">{t.copyAfterHideWindow}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <Separator />
-
-          <div className="flex items-center justify-between py-1.5">
-            <label className="text-[13px] text-foreground/80">{t.urlToast}</label>
-            <Switch
-                checked={settings.url_toast}
-                onCheckedChange={(checked) => onSettingsChange({ ...settings, url_toast: checked })}
-            />
-          </div>
-          <Separator />
-
-          <div className="flex items-center justify-between py-1.5">
-            <label className="text-[13px] text-foreground/80">{t.backupData}</label>
-            <div className="flex gap-1.5">
-              <Button variant="outline" size="sm" className="text-xs" onClick={onBackup}>{t.backup}</Button>
-              <Button variant="outline" size="sm" className="text-xs" onClick={onRestore}>{t.restore}</Button>
-            </div>
-          </div>
-          <Separator />
-
-          <div className="flex items-center justify-between py-1.5">
-            <label className="text-xs text-destructive">{t.clearHistory}</label>
-            <Button variant="destructive" size="sm" className="text-xs" onClick={onClearHistory}>{t.clear}</Button>
-          </div>
-        </Card>
-
-        {/* AI Enhancement */}
-        <Card size="sm" className="border border-border/50 bg-card p-2.5">
-          <h3 className="mb-2 border-l-2 border-foreground/10 pl-2 text-xs font-medium text-foreground/60">
-            {t.aiEnhancement}
-          </h3>
-
-          <div className="flex items-center justify-between py-1.5">
-            <label className="text-[13px] text-foreground/80">{t.enableAi}</label>
-            <Switch
-                checked={settings.llm_enabled}
-                onCheckedChange={(checked) => onSettingsChange({ ...settings, llm_enabled: checked })}
-            />
-          </div>
-          <Separator />
-
-          <div className={settings.llm_enabled ? "" : "pointer-events-none opacity-50"}>
-            <div className="flex items-center justify-between py-1.5">
-              <label className="text-[13px] text-foreground/80">{t.llmApiUrl}</label>
-              <DebouncedInput
-                  className="w-[180px] text-xs"
-                  placeholder="https://api.openai.com/v1"
-                  title={t.llmApiUrlHint}
-                  disabled={!settings.llm_enabled}
-                  value={settings.llm_api_url}
-                  onChange={(v) => onSettingsChange({ ...settings, llm_api_url: v })}
-              />
-            </div>
-            <Separator />
-
-            <div className="flex items-center justify-between py-1.5">
-              <label className="text-[13px] text-foreground/80">{t.llmApiKey}</label>
-              <DebouncedInput
-                  type="password"
-                  className="w-[180px] text-xs"
-                  placeholder="sk-..."
-                  disabled={!settings.llm_enabled}
-                  value={settings.llm_api_key}
-                  onChange={(v) => onSettingsChange({ ...settings, llm_api_key: v })}
-              />
-            </div>
-            <Separator />
-
-            <div className="flex items-center justify-between py-1.5">
-              <label className="text-[13px] text-foreground/80">{t.llmModel}</label>
-              <DebouncedInput
-                  className="w-[180px] text-xs"
-                  placeholder="gpt-4o-mini"
-                  disabled={!settings.llm_enabled}
-                  value={settings.llm_model}
-                  onChange={(v) => onSettingsChange({ ...settings, llm_model: v })}
-              />
-            </div>
-            <Separator />
-
-            <div className="flex items-center justify-between py-1.5">
-              <label className="text-[13px] text-foreground/80">{t.aiTranslate}</label>
-              <Switch
-                  disabled={!settings.llm_enabled}
-                  checked={settings.llm_ai_translate}
-                  onCheckedChange={(checked) => onSettingsChange({ ...settings, llm_ai_translate: checked })}
-              />
-            </div>
-          </div>
-        </Card>
-
-        {/* System Behavior */}
-        <Card size="sm" className="border border-border/50 bg-card p-2.5">
-          <h3 className="mb-2 border-l-2 border-foreground/10 pl-2 text-xs font-medium text-foreground/60">
-            {t.systemBehavior}
-          </h3>
-
-          <div className="flex items-center justify-between py-1.5">
-            <label className="text-[13px] text-foreground/80">{t.launchOnStartup}</label>
-            <Switch
-                checked={settings.launch_on_startup}
-                onCheckedChange={(checked) => onSettingsChange({ ...settings, launch_on_startup: checked })}
-            />
-          </div>
-          <Separator />
-
-          <div className="flex items-center justify-between py-1.5">
-            <label className="text-[13px] text-foreground/80">{t.closeBehavior}</label>
-            <Select
-                value={settings.close_behavior}
-                onValueChange={(v) => onSettingsChange({ ...settings, close_behavior: v as "hide" | "exit" | "ask" })}
-            >
-              <SelectTrigger className="w-[180px] text-xs">
-                <SelectValue />
-              </SelectTrigger>
+          <div className={rowClass}>
+            <label className={labelClass} htmlFor="settings-close">{t.closeBehavior}</label>
+            <Select value={settings.close_behavior}
+                    onValueChange={value => onSettingsChange({ close_behavior: value as "hide" | "exit" | "ask" })}>
+              <SelectTrigger id="settings-close" className={selectClass}><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="hide" className="text-xs">{t.hideToTrayRecommended}</SelectItem>
                 <SelectItem value="exit" className="text-xs">{t.exitDirectly}</SelectItem>
@@ -248,67 +129,137 @@ export function SettingsPanel({
               </SelectContent>
             </Select>
           </div>
-          <Separator />
-
-          <div className="flex items-center justify-between py-1.5">
-            <label className="text-[13px] text-foreground/80">{t.panelPosition}</label>
-            <Select
-                value={settings.panel_position}
-                onValueChange={(v) => onSettingsChange({ ...settings, panel_position: v as "center" | "follow_mouse" })}
-            >
-              <SelectTrigger className="w-[180px] text-xs">
-                <SelectValue />
-              </SelectTrigger>
+          <div className={rowClass}>
+            <label className={labelClass} htmlFor="settings-position">{t.panelPosition}</label>
+            <Select value={settings.panel_position}
+                    onValueChange={value => onSettingsChange({ panel_position: value as "center" | "follow_mouse" })}>
+              <SelectTrigger id="settings-position" className={selectClass}><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="center" className="text-xs">{t.centerScreen}</SelectItem>
                 <SelectItem value="follow_mouse" className="text-xs">{t.followMouse}</SelectItem>
               </SelectContent>
             </Select>
           </div>
-          <Separator />
-
-          <div className="flex items-center justify-between py-1.5">
-            <label className="text-[13px] text-foreground/80">{locale === "en" ? "Language" : "语言"}</label>
-            <Select value={locale} onValueChange={(v) => setLocale(v as Locale)}>
-              <SelectTrigger className="w-[180px] text-xs">
-                <SelectValue />
-              </SelectTrigger>
+          <h3 className={headingClass}>{t.settingsPreferences}</h3>
+          <div className={rowClass}>
+            <label className={labelClass} htmlFor="settings-locale">{t.settingsLanguage}</label>
+            <Select value={locale} onValueChange={value => setLocale(value as Locale)}>
+              <SelectTrigger id="settings-locale" className={selectClass}><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="zh-CN" className="text-xs">简体中文</SelectItem>
                 <SelectItem value="en" className="text-xs">English</SelectItem>
               </SelectContent>
             </Select>
           </div>
-        </Card>
-
-        {/* Hotkeys */}
-        <Card size="sm" className="border border-border/50 bg-card p-2.5">
-          <h3 className="mb-2 border-l-2 border-foreground/10 pl-2 text-xs font-medium text-foreground/60">
-            {t.hotkeys}
-          </h3>
-
-          <div>
-            <div className="flex items-center justify-between py-1.5">
-              <span className="text-[13px] text-foreground/80">{t.openMainWindow}</span>
-              <div className="flex items-center gap-1.5">
-                <HotkeyRecorder
-                    actionKey="open_main_window"
-                    currentValue={hotkeyMap.get("open_main_window") ?? DEFAULT_HOTKEYS.open_main_window}
-                    onSave={onHotkeyChange}
-                />
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-[11px] text-muted-foreground"
-                    onClick={() => onHotkeyChange("open_main_window", DEFAULT_HOTKEYS.open_main_window)}
-                >
-                  {t.restoreDefault}
-                </Button>
-              </div>
+          <h3 className={headingClass}>{t.hotkeys}</h3>
+          <div className={rowClass}>
+            <span className={labelClass}>{t.openMainWindow}</span>
+            <div className="flex shrink-0 items-center gap-1">
+              <HotkeyRecorder actionKey="open_main_window"
+                              currentValue={hotkeyMap.get("open_main_window") ?? DEFAULT_HOTKEYS.open_main_window}
+                              onSave={onHotkeyChange} />
+              <Button variant="ghost" size="icon" className="size-7 shrink-0 text-muted-foreground"
+                      title={t.restoreDefault} aria-label={t.restoreDefault}
+                      onClick={() => onHotkeyChange("open_main_window", DEFAULT_HOTKEYS.open_main_window)}>
+                <RotateCcw className="size-3.5" />
+              </Button>
             </div>
-            <Separator />
           </div>
-        </Card>
-      </div>
+        </Tabs.Content>
+
+        <Tabs.Content value="clipboard" className={panelClass}>
+          <h3 className={headingClass}>{t.settingsHistoryCapture}</h3>
+          <div className={rowClass}>
+            <label className={labelClass} htmlFor="settings-retention">{t.retentionLimit}</label>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Input id="settings-retention" type="number" className="w-[72px] text-right text-xs"
+                     min={5} max={10000} value={retentionDraft} onChange={event => setRetentionDraft(event.target.value)}
+                     onKeyDown={event => {
+                       if (event.key === "Enter") applyRetentionLimit();
+                       else if (event.key === "Escape") setRetentionDraft(String(settings.retention_limit));
+                     }} />
+              <Button variant="outline" size="sm" className="px-2 text-[11px]" disabled={!retentionDirty}
+                      onClick={applyRetentionLimit}>{t.apply}</Button>
+            </div>
+          </div>
+          <div className={rowClass}>
+            <label className={labelClass} htmlFor="settings-pause">{t.pauseCapture}</label>
+            <Switch id="settings-pause" checked={settings.pause_capture}
+                    onCheckedChange={checked => onSettingsChange({ pause_capture: checked })} />
+          </div>
+          <div className="border-b border-border/40">
+            <CaptureExclusions apps={settings.excluded_apps} onChange={onExclusionsChange} />
+          </div>
+          <h3 className={headingClass}>{t.settingsCopyHints}</h3>
+          <div className={rowClass}>
+            <label className={labelClass} htmlFor="settings-copy">{t.copyAfterBehavior}</label>
+            <Select value={String(quickPasteBehavior)}
+                    onValueChange={value => onSettingsChange({ quick_paste: Number(value) as QuickPasteBehavior })}>
+              <SelectTrigger id="settings-copy" className={selectClass}><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="0" className="text-xs">{t.copyAfterNone}</SelectItem>
+                {isWindows ? <SelectItem value="1" className="text-xs">{t.copyAfterQuickPaste}</SelectItem> : null}
+                <SelectItem value="2" className="text-xs">{t.copyAfterHideWindow}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className={rowClass}>
+            <label className={labelClass} htmlFor="settings-url-toast">{t.urlToast}</label>
+            <Switch id="settings-url-toast" checked={settings.url_toast}
+                    onCheckedChange={checked => onSettingsChange({ url_toast: checked })} />
+          </div>
+        </Tabs.Content>
+
+        <Tabs.Content value="ai" className={panelClass}>
+          <h3 className={headingClass}>{t.aiEnhancement}</h3>
+          <div className={rowClass}>
+            <label className={labelClass} htmlFor="settings-ai">{t.enableAi}</label>
+            <Switch id="settings-ai" checked={settings.llm_enabled}
+                    onCheckedChange={checked => onSettingsChange({ llm_enabled: checked })} />
+          </div>
+          <div className={settings.llm_enabled ? "" : "opacity-50"}>
+            <div className="mt-3 space-y-1.5">
+              <label htmlFor="settings-api-url" className="text-xs text-muted-foreground">{t.llmApiUrl}</label>
+              <DebouncedInput id="settings-api-url" className="w-full text-xs" placeholder="https://api.openai.com/v1"
+                              title={t.llmApiUrlHint} disabled={!settings.llm_enabled} value={settings.llm_api_url}
+                              onChange={value => onSettingsChange({ llm_api_url: value })} />
+            </div>
+            <div className="mt-3 space-y-1.5">
+              <label htmlFor="settings-api-key" className="text-xs text-muted-foreground">{t.llmApiKey}</label>
+              <DebouncedInput id="settings-api-key" type="password" className="w-full text-xs" placeholder="sk-..."
+                              disabled={!settings.llm_enabled} value={settings.llm_api_key}
+                              onChange={value => onSettingsChange({ llm_api_key: value })} />
+            </div>
+            <div className="mt-3 space-y-1.5">
+              <label htmlFor="settings-model" className="text-xs text-muted-foreground">{t.llmModel}</label>
+              <DebouncedInput id="settings-model" className="w-full text-xs" placeholder="gpt-4o-mini"
+                              disabled={!settings.llm_enabled} value={settings.llm_model}
+                              onChange={value => onSettingsChange({ llm_model: value })} />
+            </div>
+            <div className={`${rowClass} mt-3`}>
+              <label className={labelClass} htmlFor="settings-ai-translate">{t.aiTranslate}</label>
+              <Switch id="settings-ai-translate" disabled={!settings.llm_enabled} checked={settings.llm_ai_translate}
+                      onCheckedChange={checked => onSettingsChange({ llm_ai_translate: checked })} />
+            </div>
+          </div>
+        </Tabs.Content>
+
+        <Tabs.Content value="data" className={panelClass}>
+          <h3 className={headingClass}>{t.settingsBackupRestore}</h3>
+          <div className={rowClass}>
+            <span className={labelClass}>{t.backupData}</span>
+            <Button variant="outline" size="sm" className="shrink-0 text-xs" onClick={onBackup}>{t.backup}</Button>
+          </div>
+          <div className={rowClass}>
+            <span className={labelClass}>{t.settingsRestoreData}</span>
+            <Button variant="outline" size="sm" className="shrink-0 text-xs" onClick={onRestore}>{t.restore}</Button>
+          </div>
+          <h3 className={headingClass}>{t.settingsHistoryCleanup}</h3>
+          <div className={rowClass}>
+            <span className="min-w-0 flex-1 text-[13px] text-destructive">{t.clearHistory}</span>
+            <Button variant="destructive" size="sm" className="shrink-0 text-xs" onClick={onClearHistory}>{t.clear}</Button>
+          </div>
+        </Tabs.Content>
+      </Tabs.Root>
   );
 }

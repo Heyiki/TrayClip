@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 
 interface DebouncedInputProps {
+  id?: string;
   value: string;
   onChange: (value: string) => void;
   delay?: number;
@@ -13,45 +14,51 @@ interface DebouncedInputProps {
 }
 
 export function DebouncedInput({
-  value,
-  onChange,
-  delay = 500,
-  className,
-  placeholder,
-  type = "text",
-  disabled,
-  title,
-}: DebouncedInputProps) {
+                                 id,
+                                 value,
+                                 onChange,
+                                 delay = 500,
+                                 className,
+                                 placeholder,
+                                 type = "text",
+                                 disabled,
+                                 title,
+                               }: DebouncedInputProps) {
   const [localValue, setLocalValue] = useState(value);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  // Sync from parent when value changes externally (e.g. settings load)
+  // A confirmed save may arrive while a newer local draft still awaits debounce.
   useEffect(() => {
-    setLocalValue(value);
+    if (timerRef.current === undefined) setLocalValue(value);
   }, [value]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const next = e.target.value;
     setLocalValue(next);
     clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => onChange(next), delay);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = undefined;
+      onChange(next);
+    }, delay);
   };
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
   return (
-    <Input
-      type={type}
-      className={className}
-      placeholder={placeholder}
-      disabled={disabled}
-      title={title}
-      value={localValue}
-      onChange={handleChange}
-      onBlur={() => {
-        clearTimeout(timerRef.current);
-        if (localValue !== value) onChange(localValue);
-      }}
-    />
+      <Input
+          id={id}
+          type={type}
+          className={className}
+          placeholder={placeholder}
+          disabled={disabled}
+          title={title}
+          value={localValue}
+          onChange={handleChange}
+          onBlur={() => {
+            clearTimeout(timerRef.current);
+            timerRef.current = undefined;
+            if (localValue !== value) onChange(localValue);
+          }}
+      />
   );
 }

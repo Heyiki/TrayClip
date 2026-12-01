@@ -2,6 +2,21 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+pub enum AppPlatform {
+    Windows,
+    Macos,
+    Linux,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SourceApp {
+    pub platform: AppPlatform,
+    pub identifier: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum ClipContentType {
     PlainText,
     RichText,
@@ -19,6 +34,8 @@ pub struct ClipRecord {
     pub image_path: Option<String>,
     pub file_paths: Vec<String>,
     pub source_app: String,
+    #[serde(default)]
+    pub source_identity: Option<SourceApp>,
     pub is_pinned: bool,
     pub is_truncated: bool,
     pub group_id: Option<i64>,
@@ -44,6 +61,8 @@ pub struct ClipListItem {
     pub image_path: Option<String>,
     pub file_paths: Vec<String>,
     pub source_app: String,
+    #[serde(default)]
+    pub source_identity: Option<SourceApp>,
     pub is_pinned: bool,
     pub is_truncated: bool,
     pub group_id: Option<i64>,
@@ -65,6 +84,8 @@ pub struct AppSettings {
     pub retention_limit: i64,
     pub launch_on_startup: bool,
     pub pause_capture: bool,
+    #[serde(default)]
+    pub excluded_apps: Vec<SourceApp>,
     pub locale: String,
     pub accessibility_prompted: bool,
     pub close_behavior: String,
@@ -89,6 +110,7 @@ impl Default for AppSettings {
             retention_limit: 200,
             launch_on_startup: false,
             pause_capture: false,
+            excluded_apps: Vec::new(),
             locale: "zh-CN".into(),
             accessibility_prompted: false,
             close_behavior: "hide".into(),
@@ -145,6 +167,7 @@ pub struct NewClipRecord {
     pub image_path: Option<String>,
     pub file_paths: Vec<String>,
     pub source_app: String,
+    pub source_identity: Option<SourceApp>,
     pub is_truncated: bool,
     pub content_hash: String,
 }

@@ -1,7 +1,8 @@
 import { memo, useCallback, useMemo, useState } from "react";
 import { Copy, Expand, FileText, Files, Image, Pin, PinOff, ScanText, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { AppSettings, ClipGroup, ClipListItem } from "@/lib/types";
+import type { AppSettings, ClipGroup, ClipListItem, SourceApp } from "@/lib/types";
+import { sameSourceApp } from "@/lib/capture-exclusions";
 import { useTranslation } from "@/lib/i18n";
 import { useImagePreview } from "@/hooks/useImagePreview";
 import { useClipLlm } from "@/hooks/useClipLlm";
@@ -72,6 +73,7 @@ interface ClipCardProps {
   onPinToggle: (clipId: number, pinned: boolean) => void;
   onMoveGroup: (clipId: number, groupId: number | null) => void;
   onDelete: (clipId: number) => void;
+  onExcludeApp?: (app: SourceApp) => void;
 }
 
 export const ClipCard = memo(function ClipCard({
@@ -85,6 +87,7 @@ export const ClipCard = memo(function ClipCard({
                                                  onPinToggle,
                                                  onMoveGroup,
                                                  onDelete,
+                                                 onExcludeApp,
                                                }: ClipCardProps) {
   const { t, locale } = useTranslation();
   const typeLabel = t.contentType[clip.content_type] ?? clip.content_type.slice(0, 4).toUpperCase();
@@ -367,6 +370,11 @@ export const ClipCard = memo(function ClipCard({
         </ContextMenuTrigger>
 
         <ContextMenuContent>
+          {clip.source_identity && onExcludeApp && !settings.excluded_apps.some(app => sameSourceApp(app, clip.source_identity!)) ? (
+              <ContextMenuItem onClick={() => onExcludeApp(clip.source_identity!)}>
+                {t.excludeSourceApp}
+              </ContextMenuItem>
+          ) : null}
           {previewPaths.length === 1 && !previewPaths[0].toLowerCase().endsWith(".svg") && !previewPaths[0].toLowerCase().endsWith(".ico") ? (
               <ContextMenuItem onClick={() => setOcrOpen(true)}>
                 <ScanText className="size-4" />{t.ocrRecognize}

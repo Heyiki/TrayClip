@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_state;
+mod backup;
 mod clipboard;
 mod commands;
 mod db;
+mod managed_images;
 mod models;
 mod monitor;
 mod ocr;
@@ -557,6 +559,7 @@ fn main() {
             commands::delete_clip,
             commands::clear_history,
             commands::update_settings,
+            commands::update_capture_exclusions,
             commands::update_hotkey_setting,
             commands::hide_window,
             commands::quit_app,

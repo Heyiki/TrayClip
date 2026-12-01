@@ -1,4 +1,4 @@
-const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform ?? navigator.userAgent);
+import { isMac } from "@/lib/platform";
 
 export function hasPrimaryModifier(event: KeyboardEvent): boolean {
     return !event.altKey && !event.shiftKey

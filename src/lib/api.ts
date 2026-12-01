@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { AppSettings, ClipGroup, ConfigPayload, HotkeyActionKey, HotkeySetting, ListClipsRequest, ListClipsResponse } from "./types";
+import type { AppSettings, ClipGroup, ConfigPayload, HotkeyActionKey, HotkeySetting, ListClipsRequest, ListClipsResponse, SourceApp } from "./types";
 
 export const getConfig = () => invoke<ConfigPayload>("get_config");
 export const listClips = (payload: ListClipsRequest) => invoke<ListClipsResponse>("list_clips", { payload });
@@ -70,6 +70,7 @@ export const moveClipToGroup = (clipId: number, groupId: number | null) => invok
 export const deleteClip = (clipId: number) => invoke("delete_clip", { clipId });
 export const clearHistory = () => invoke("clear_history");
 export const updateSettings = (payload: AppSettings) => invoke<AppSettings>("update_settings", { payload });
+export const updateCaptureExclusions = (apps: SourceApp[]) => invoke<AppSettings>("update_capture_exclusions", { apps });
 export const updateHotkey = async (actionKey: HotkeyActionKey, hotkeyValue: string) => {
   const result = await invoke<HotkeySetting>("update_hotkey_setting", { actionKey, hotkeyValue });
   await invoke("reload_global_shortcuts");

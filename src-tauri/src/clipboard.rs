@@ -40,26 +40,41 @@ use windows_sys::Win32::{
 #[cfg(target_os = "windows")]
 const CF_HDROP: u32 = 15;
 
+pub struct ClipboardCapture {
+    pub signature: String,
+    pub clip: NewClipRecord,
+    image: Option<ImageData<'static>>,
+}
+
+impl ClipboardCapture {
+    pub fn persist(mut self, paths: &AppPaths) -> anyhow::Result<(String, NewClipRecord)> {
+        if let Some(image) = self.image.take() {
+            self.clip.image_path = Some(save_image(paths, image, &self.signature)?.to_string_lossy().into_owned());
+        }
+        Ok((self.signature, self.clip))
+    }
+}
+
 #[cfg(not(target_os = "linux"))]
-pub fn read_clipboard(paths: &AppPaths) -> anyhow::Result<Option<(String, NewClipRecord)>> {
+pub fn read_clipboard(paths: &AppPaths) -> anyhow::Result<Option<ClipboardCapture>> {
     let mut clipboard = Clipboard::new().context("failed to open clipboard")?;
     read_clipboard_with_clipboard(paths, &mut clipboard)
 }
 
 #[cfg(target_os = "linux")]
-pub fn read_clipboard_with_state(paths: &AppPaths, clipboard: &mut Clipboard) -> anyhow::Result<Option<(String, NewClipRecord)>> {
+pub fn read_clipboard_with_state(paths: &AppPaths, clipboard: &mut Clipboard) -> anyhow::Result<Option<ClipboardCapture>> {
     read_clipboard_with_clipboard(paths, clipboard)
 }
 
-fn read_clipboard_with_clipboard(paths: &AppPaths, clipboard: &mut Clipboard) -> anyhow::Result<Option<(String, NewClipRecord)>> {
+fn read_clipboard_with_clipboard(_paths: &AppPaths, clipboard: &mut Clipboard) -> anyhow::Result<Option<ClipboardCapture>> {
     #[cfg(target_os = "windows")]
     if let Some(file_paths) = read_windows_file_paths()? {
         if !file_paths.is_empty() {
             let summary = summarize_file_paths(&file_paths);
             let content_hash = db::compute_hash(&ClipContentType::FilePaths, &None, &None, &file_paths, &summary);
-            return Ok(Some((
-                content_hash.clone(),
-                NewClipRecord {
+            return Ok(Some(ClipboardCapture {
+                signature: content_hash.clone(),
+                clip: NewClipRecord {
                     content_type: ClipContentType::FilePaths,
                     plain_text: None,
                     rich_text: None,
@@ -67,10 +82,12 @@ fn read_clipboard_with_clipboard(paths: &AppPaths, clipboard: &mut Clipboard) ->
                     image_path: None,
                     file_paths,
                     source_app: "—".into(),
+                    source_identity: None,
                     is_truncated: false,
                     content_hash,
                 },
-            )));
+                image: None,
+            }));
         }
     }
 
@@ -84,9 +101,9 @@ fn read_clipboard_with_clipboard(paths: &AppPaths, clipboard: &mut Clipboard) ->
         let truncated_text = plain_text.map(|value| truncate_to_1mb(&value));
         let summary = summarize_text(truncated_text.as_deref().unwrap_or(&text));
         let content_hash = db::compute_hash(&content_type, &truncated_text, &None, &file_paths, &summary);
-        return Ok(Some((
-            content_hash.clone(),
-            NewClipRecord {
+        return Ok(Some(ClipboardCapture {
+            signature: content_hash.clone(),
+            clip: NewClipRecord {
                 content_type,
                 plain_text: truncated_text,
                 rich_text: None,
@@ -94,10 +111,12 @@ fn read_clipboard_with_clipboard(paths: &AppPaths, clipboard: &mut Clipboard) ->
                 image_path: None,
                 file_paths,
                 source_app: "—".into(),
+                source_identity: None,
                 is_truncated,
                 content_hash,
             },
-        )));
+            image: None,
+        }));
     }
 
     if let Ok(image) = clipboard.get_image() {
@@ -111,21 +130,22 @@ fn read_clipboard_with_clipboard(paths: &AppPaths, clipboard: &mut Clipboard) ->
         let width = image.width;
         let height = image.height;
         let content_hash = format!("{:x}", Sha256::digest(bytes));
-        let image_path = save_image(paths, image, &content_hash)?;
-        return Ok(Some((
-            content_hash.clone(),
-            NewClipRecord {
+        return Ok(Some(ClipboardCapture {
+            signature: content_hash.clone(),
+            clip: NewClipRecord {
                 content_type: ClipContentType::Image,
                 plain_text: None,
                 rich_text: None,
                 summary: format!("图片 {}x{}", width, height),
-                image_path: Some(image_path.to_string_lossy().to_string()),
+                image_path: None,
                 file_paths: Vec::new(),
                 source_app: "—".into(),
+                source_identity: None,
                 is_truncated: false,
                 content_hash,
             },
-        )));
+            image: Some(ImageData { width, height, bytes: Cow::Owned(image.bytes.into_owned()) }),
+        }));
     }
 
     Ok(None)
@@ -485,6 +505,32 @@ fn set_windows_file_paths(file_paths: &[String]) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::ensure_image_dimensions;
+
+    #[test]
+    fn image_capture_does_not_write_files_before_explicit_persistence() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::paths::AppPaths {
+            db_path: dir.path().join("test.db"),
+            images_dir: dir.path().join("images"),
+        };
+        std::fs::create_dir(&paths.images_dir).unwrap();
+        let capture = super::ClipboardCapture {
+            signature: "image-test".into(),
+            clip: crate::models::NewClipRecord {
+                content_type: crate::models::ClipContentType::Image,
+                plain_text: None, rich_text: None, summary: "image".into(),
+                image_path: None, file_paths: Vec::new(), source_app: "Test".into(),
+                source_identity: None, is_truncated: false, content_hash: "image-test".into(),
+            },
+            image: Some(arboard::ImageData {
+                width: 1, height: 1, bytes: std::borrow::Cow::Owned(vec![0, 0, 0, 255]),
+            }),
+        };
+        assert_eq!(std::fs::read_dir(&paths.images_dir).unwrap().count(), 0);
+        let (_, clip) = capture.persist(&paths).unwrap();
+        assert!(std::path::Path::new(clip.image_path.as_ref().unwrap()).exists());
+        assert_eq!(std::fs::read_dir(&paths.images_dir).unwrap().count(), 1);
+    }
 
     #[test]
     fn ensure_image_dimensions_accepts_typical_screenshots() {
