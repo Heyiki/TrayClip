@@ -118,6 +118,26 @@ pub fn recopy_clip(state: State<'_, AppState>, clip_id: i64) -> Result<(), Strin
 }
 
 #[tauri::command]
+pub async fn recopy_clips_text(app: AppHandle, clip_ids: Vec<i64>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let text = {
+            let conn = state.pool.get().map_err(runtime_error)?;
+            db::merge_clip_text(&conn, &clip_ids).map_err(runtime_error)?
+        };
+        #[cfg(target_os = "linux")]
+        {
+            let mut cb = state.clipboard.lock();
+            clipboard::write_text_with_state(text, &mut cb).map_err(runtime_error)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            clipboard::write_text(text).map_err(runtime_error)
+        }
+    }).await.map_err(runtime_error)?
+}
+
+#[tauri::command]
 pub fn recopy_image(state: State<'_, AppState>, file_path: String) -> Result<(), String> {
     #[cfg(not(target_os = "linux"))]
     let _ = &state;

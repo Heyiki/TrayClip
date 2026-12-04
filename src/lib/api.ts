@@ -7,6 +7,7 @@ export const getClipText = (clipId: number) => invoke<string>("get_clip_text", {
 export const listGroups = () => invoke<ClipGroup[]>("list_groups");
 export const pinToggle = (clipId: number, pinned: boolean) => invoke("pin_toggle", { clipId, pinned });
 export const recopyClip = (clipId: number) => invoke("recopy_clip", { clipId });
+export const recopyClipsText = (clipIds: number[]) => invoke<void>("recopy_clips_text", { clipIds });
 export const recopyImage = (filePath: string) => invoke("recopy_image", { filePath });
 /**
  * Reports whether the webview may load this image, granting the asset protocol access when

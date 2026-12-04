@@ -194,6 +194,17 @@ fn peek_signature_with_clipboard(_paths: &AppPaths, clipboard: &mut Clipboard) -
 }
 
 #[cfg(not(target_os = "linux"))]
+pub fn write_text(text: String) -> anyhow::Result<()> {
+    let mut clipboard = Clipboard::new().context("failed to open clipboard")?;
+    clipboard.set_text(text).context("failed to write clipboard text")
+}
+
+#[cfg(target_os = "linux")]
+pub fn write_text_with_state(text: String, clipboard: &mut Clipboard) -> anyhow::Result<()> {
+    clipboard.set_text(text).context("failed to write clipboard text")
+}
+
+#[cfg(not(target_os = "linux"))]
 pub fn write_clipboard(record: &ClipRecord) -> anyhow::Result<()> {
     let mut clipboard = Clipboard::new().context("failed to open clipboard")?;
     write_clipboard_with_clipboard(record, &mut clipboard)

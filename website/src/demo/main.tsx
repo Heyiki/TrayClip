@@ -135,6 +135,10 @@ function Demo() {
                       scrollResetKey={revision} filtered={Boolean(query || selected || typeFilter !== "all")}
                       onClearFilters={() => { setQuery(""); setSelected(null); setTypeFilter("all"); setRevision((value) => value + 1); }}
                       onRecopy={(id) => void copy(id)}
+                      onMergeCopy={async (ids) => {
+                          await navigator.clipboard.writeText(ids.map(id => currentText.get(id) ?? "").join("\n"));
+                          notify("copied");
+                      }}
                       onPinToggle={(id, pinned) => setClips((current) => current.map((clip) => clip.id === id ? { ...clip, is_pinned: pinned } : clip))}
                       onDelete={(id) => setClips((current) => current.filter((clip) => clip.id !== id))}
                       onMoveGroup={(id, groupId) => setClips((current) => current.map((clip) => clip.id === id ? { ...clip, group_id: groupId } : clip))} />

@@ -12,6 +12,7 @@ import {
     hideWindow,
     pinToggle,
     recopyClip,
+    recopyClipsText,
     restoreBackup,
     saveGroup,
 } from "@/lib/api";
@@ -270,8 +271,7 @@ export function useAppData() {
         }
     }, [loadAll]);
 
-    const handleRecopy = useCallback(async (clipId: number) => {
-        await recopyClip(clipId);
+    const afterCopy = useCallback(async () => {
         if (settingsRef.current.quick_paste === 1) {
             await hideWindow(true);
             return;
@@ -282,6 +282,16 @@ export function useAppData() {
         }
         await loadClips();
     }, [loadClips, settingsRef]);
+
+    const handleRecopy = useCallback(async (clipId: number) => {
+        await recopyClip(clipId);
+        await afterCopy();
+    }, [afterCopy]);
+
+    const handleMergeCopy = useCallback(async (clipIds: number[]) => {
+        await recopyClipsText(clipIds);
+        await afterCopy();
+    }, [afterCopy]);
 
     const handlePinToggle = useCallback((clipId: number, pinned: boolean) => {
         void pinToggle(clipId, pinned).then(() => loadClips());
@@ -320,6 +330,7 @@ export function useAppData() {
         handleBackup,
         restoreConfirmed,
         handleRecopy,
+        handleMergeCopy,
         handlePinToggle,
         handleMoveGroup,
     };

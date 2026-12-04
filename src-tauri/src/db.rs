@@ -499,6 +499,31 @@ pub fn get_clip_text(conn: &Connection, clip_id: i64) -> anyhow::Result<String> 
     .context("failed to load clip text")
 }
 
+pub fn merge_clip_text(conn: &Connection, clip_ids: &[i64]) -> anyhow::Result<String> {
+    anyhow::ensure!(!clip_ids.is_empty(), "no clips selected");
+    let mut seen = std::collections::HashSet::new();
+    anyhow::ensure!(clip_ids.iter().all(|id| seen.insert(*id)), "duplicate clip IDs");
+    // A refresh/capture may run concurrently; all selected text must come from one snapshot.
+    let transaction = conn.unchecked_transaction()?;
+    let mut text = String::new();
+    {
+        let mut statement = transaction.prepare("SELECT content_type, plain_text FROM clips WHERE id = ?1")?;
+        for (index, id) in clip_ids.iter().enumerate() {
+            let (content_type, plain_text): (String, Option<String>) = statement.query_row(
+                [id], |row| Ok((row.get(0)?, row.get(1)?)),
+            ).context("failed to load selected clip")?;
+            anyhow::ensure!(matches!(content_type.as_str(), "plain_text" | "rich_text"), "selected clip is not text");
+            let plain_text = plain_text.context("selected clip has no plain-text representation")?;
+            if index > 0 {
+                text.push('\n');
+            }
+            text.push_str(&plain_text);
+        }
+    }
+    transaction.commit()?;
+    Ok(text)
+}
+
 pub fn get_clip_by_id(conn: &Connection, clip_id: i64) -> anyhow::Result<ClipRecord> {
     conn.query_row(
         &format!("SELECT {CLIP_COLUMNS} FROM clips WHERE id = ?1"),
@@ -700,6 +725,44 @@ pub fn mark_clip_used(conn: &Connection, clip_id: i64) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merge_clip_text_preserves_requested_order_full_text_and_whitespace() {
+        let conn = setup_app_conn();
+        let long_text = format!("  {}\n", "text".repeat(400));
+        insert_text_clip(&conn, Some(&long_text), None);
+        insert_typed_clip(&conn, 2, "rich_text", "2024-01-01T00:00:01Z");
+        conn.execute(
+            "UPDATE clips SET plain_text = 'second', rich_text = '<b>second</b>' WHERE id = 2",
+            [],
+        ).unwrap();
+
+        assert_eq!(merge_clip_text(&conn, &[2, 1]).unwrap(), format!("second\n{long_text}"));
+        assert_eq!(merge_clip_text(&conn, &[1]).unwrap(), long_text);
+        assert_eq!(get_clip_by_id(&conn, 1).unwrap().last_used_at, None);
+    }
+
+    #[test]
+    fn merge_clip_text_rejects_empty_duplicate_missing_and_non_text_records() {
+        let conn = setup_app_conn();
+        insert_text_clip(&conn, Some("first"), None);
+        insert_typed_clip(&conn, 2, "image", "2024-01-01T00:00:01Z");
+        insert_typed_clip(&conn, 3, "file_paths", "2024-01-01T00:00:02Z");
+        for ids in [vec![], vec![1, 1], vec![1, 999], vec![1, 2], vec![3, 1]] {
+            assert!(merge_clip_text(&conn, &ids).is_err(), "{ids:?}");
+        }
+        assert_eq!(get_clip_text(&conn, 1).unwrap(), "first");
+    }
+
+    #[test]
+    fn merge_clip_text_never_falls_back_to_html_and_keeps_empty_text() {
+        let conn = setup_app_conn();
+        insert_text_clip(&conn, None, Some("<b>not plain text</b>"));
+        conn.execute("UPDATE clips SET content_type = 'rich_text' WHERE id = 1", []).unwrap();
+        assert!(merge_clip_text(&conn, &[1]).is_err());
+        conn.execute("UPDATE clips SET plain_text = '' WHERE id = 1", []).unwrap();
+        assert_eq!(merge_clip_text(&conn, &[1]).unwrap(), "");
+    }
 
     #[test]
     fn saving_capture_exclusions_preserves_other_settings_and_rejects_invalid_rules() {

@@ -65,6 +65,7 @@ function TypeTag({ type, label }: { type: string; label: string }) {
 interface ClipCardProps {
   clip: ClipListItem;
   selected: boolean;
+  mergeSelected?: boolean;
   now: number;
   groups: ClipGroup[];
   showGroupName?: boolean;
@@ -79,6 +80,7 @@ interface ClipCardProps {
 export const ClipCard = memo(function ClipCard({
                                                  clip,
                                                  selected,
+                                                 mergeSelected = false,
                                                  now,
                                                  groups,
                                                  showGroupName = true,
@@ -197,13 +199,17 @@ export const ClipCard = memo(function ClipCard({
         <ContextMenuTrigger asChild>
           <div
               data-clip-card
+              data-clip-id={clip.id}
+              data-merge-selected={mergeSelected ? "" : undefined}
               data-selected={selected ? "" : undefined}
               className={`clip-card relative cursor-default rounded-[8px] border bg-card text-card-foreground transition-colors duration-150 ${
                   selected
                       ? "border-primary/60 bg-primary/[0.06] dark:bg-primary/[0.10]"
                       : "border-border/60 hover:border-foreground/20 hover:bg-muted"
               }`}
-              onDoubleClick={() => onRecopy(clip.id)}
+              onDoubleClick={(event) => {
+                if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) onRecopy(clip.id);
+              }}
           >
 
             <div className="px-3 pb-1 pt-2">

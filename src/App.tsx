@@ -268,6 +268,8 @@ export default function App() {
                     settings={data.state.settings}
                     scrollRef={scrollRef}
                     onRecopy={data.handleRecopy}
+                    onMergeCopy={data.handleMergeCopy}
+                    selectionResetKey={`${search}:${data.selectedGroupId}:${data.typeFilter}`}
                     onPinToggle={data.handlePinToggle}
                     onMoveGroup={data.handleMoveGroup}
                     onDelete={handleDeleteClip}

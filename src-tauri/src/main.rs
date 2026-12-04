@@ -546,6 +546,7 @@ fn main() {
             commands::get_clip_text,
             commands::list_groups,
             commands::recopy_clip,
+            commands::recopy_clips_text,
             commands::recopy_image,
             commands::allow_image_preview,
             ocr::get_ocr_status,
