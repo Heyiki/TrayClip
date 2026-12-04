@@ -20,7 +20,7 @@ English | [简体中文](README_ZH.md)
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg" />
   <img alt="React 19" src="https://img.shields.io/badge/React-19-61dafb.svg?logo=react" />
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.6-3178c6.svg?logo=typescript" />
-  <img alt="Rust" src="https://img.shields.io/badge/Rust-1.75-9978c6.svg?logo=rust" />
+  <img alt="Rust stable" src="https://img.shields.io/badge/Rust-stable-9978c6.svg?logo=rust" />
   <img alt="Tauri" src="https://img.shields.io/badge/Tauri-2.0-3018c6.svg?logo=tauri" />
 </div>
 
@@ -32,8 +32,10 @@ English | [简体中文](README_ZH.md)
 - Clipboard history with plain text, rich text, images, and file paths
 - Group management, pinning, and auto cleanup by retention limit
 - Main window: hotkey activation, search, and fast copy in one place
+- Multi-select text clips and copy them as newline-separated plain text
 - Light / dark theme toggle and interface language switching
 - System tray resident behavior with configurable close action
+- Only the main WebView stays resident; URL toasts are created on demand and destroyed when dismissed
 - Data backup and restore for migration or reinstall
 - Supports Windows / macOS / Linux
 
@@ -67,8 +69,12 @@ This is not a guarantee against recording all sensitive content; pause capture f
 | Copy result 1 through 9 | `Ctrl+1` through `Ctrl+9` | `Command+1` through `Command+9` |
 | Focus search | `Ctrl+F` | `Command+F` |
 | Select / copy selected record | `↑` / `↓`, then `Enter` | `↑` / `↓`, then `Enter` |
+| Range-select text clips | `Shift+Click` or `Shift+↑/↓` | `Shift+Click` or `Shift+↑/↓` |
+| Add / remove one text clip | `Ctrl+Click` | `Command+Click` |
 
 The global shortcut for opening the main window can be customized in Settings. Other shortcuts are fixed and window-local. Opening the window focuses the list, not search; press an arrow key to select the first result. Number shortcuts follow the current filtered list's first nine results, even while search has focus. See [Help](HELP.md#keyboard-shortcuts) for focus rules and exceptions.
+
+With text clips selected, press `Enter` or the floating selection toolbar's Copy button to merge their full text in displayed list order, separated by newlines. Rich text contributes only its plain-text representation; images and files are not merged. Copying follows the copy-after setting; automatic paste is Windows-only. Press `Esc` or the toolbar's cancel button to clear the selection. See [Multi-Select Text](HELP.md#multi-select-text) for details.
 
 ## Help
 
@@ -78,7 +84,7 @@ The global shortcut for opening the main window can be customized in Settings. O
 ## Prerequisites
 
 - Node.js 22+
-- Rust 1.75+
+- Rust stable (as used by CI)
 - npm 10+
 
 ## Development
@@ -94,6 +100,8 @@ npm run tauri:dev
 npm run build
 npm run tauri:build
 ```
+
+Run `npm run build` before `cargo test --locked --manifest-path src-tauri/Cargo.toml --future-incompat-report`, because Rust tests embed the frontend output. The clipboard monitor uses `clipboard-master` 4.1; `windows-sys` is a Windows-only dependency. Release workflows use `actions/setup-python@v6`; its Node runtime is separate from the Node version used to build this project.
 
 ## Project Structure
 

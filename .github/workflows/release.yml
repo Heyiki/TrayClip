@@ -83,7 +83,7 @@ jobs:
       - name: Build frontend for Rust tests
         run: npm run build
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.x"
 
@@ -95,7 +95,7 @@ jobs:
         run: python scripts/ocr/test-package-engine.py
 
       - name: Test main application without OCR runtime
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --future-incompat-report
 
       - name: Verify main application excludes OCR inference dependencies
         shell: bash

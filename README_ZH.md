@@ -20,7 +20,7 @@
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg" />
   <img alt="React 19" src="https://img.shields.io/badge/React-19-61dafb.svg?logo=react" />
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.6-3178c6.svg?logo=typescript" />
-  <img alt="Rust" src="https://img.shields.io/badge/Rust-1.75-9978c6.svg?logo=rust" />
+  <img alt="Rust stable" src="https://img.shields.io/badge/Rust-stable-9978c6.svg?logo=rust" />
   <img alt="Tauri" src="https://img.shields.io/badge/Tauri-2.0-3018c6.svg?logo=tauri" />
 </div>
 
@@ -32,8 +32,10 @@
 - 剪贴板历史记录，支持纯文本、富文本、图片和文件路径
 - 分组管理、置顶、按历史条数自动清理
 - 主窗口：支持快捷键呼出、搜索和快速复制
+- 文本多选：按列表顺序以换行符合并复制完整纯文本
 - 亮色 / 暗色主题切换，支持界面语言切换
 - 托盘常驻，窗口关闭时可隐藏到托盘或直接退出
+- 仅主 WebView 常驻，链接提示窗按需创建，关闭后销毁
 - 支持数据备份和恢复，便于迁移或重装
 - 支持 Windows / macOS / Linux
 
@@ -66,8 +68,12 @@ Windows 按剪贴板所属进程路径匹配；macOS/Linux 按前台应用尽力
 | 复制第 1～9 条结果 | `Ctrl+1`～`Ctrl+9` | `Command+1`～`Command+9` |
 | 聚焦搜索框 | `Ctrl+F` | `Command+F` |
 | 选择 / 复制选中记录 | `↑` / `↓`，再按 `Enter` | `↑` / `↓`，再按 `Enter` |
+| 范围选择文本 | `Shift+点击` 或 `Shift+↑/↓` | `Shift+点击` 或 `Shift+↑/↓` |
+| 追加 / 取消单条文本 | `Ctrl+点击` | `Command+点击` |
 
 打开主窗口的全局快捷键可以在设置页中重新录入，其余为固定的窗口内快捷键。唤起后聚焦列表而非搜索框，按方向键选中第一条结果；数字快捷键对应当前筛选列表前九条，搜索框聚焦时也可使用。焦点规则和例外详见[帮助文档](HELP_ZH.md#键盘操作)。
+
+多选文本后，按 `Enter` 或悬浮多选工具栏的复制按钮，即可按当前列表顺序以换行符合并全文。富文本只取纯文本部分，不合并图片或文件。合并复制遵循「复制后行为」设置，自动粘贴仅支持 Windows。按 `Esc` 或工具栏取消按钮清空多选，详见[文本多选与合并](HELP_ZH.md#文本多选与合并)。
 
 ## 帮助文档
 
@@ -77,7 +83,7 @@ Windows 按剪贴板所属进程路径匹配；macOS/Linux 按前台应用尽力
 ## 开发环境
 
 - Node.js 22+
-- Rust 1.75+
+- Rust stable（与 CI 一致）
 - npm 10+
 
 ## 启动
@@ -93,6 +99,8 @@ npm run tauri:dev
 npm run build
 npm run tauri:build
 ```
+
+Rust 测试会嵌入前端产物，需先执行 `npm run build`，再运行 `cargo test --locked --manifest-path src-tauri/Cargo.toml --future-incompat-report`。剪贴板监听使用 `clipboard-master` 4.1，`windows-sys` 仅作为 Windows 平台依赖。发布流程使用 `actions/setup-python@v6`，其内部 Node 运行时与项目构建使用的 Node 版本相互独立。
 
 ## 目录
 

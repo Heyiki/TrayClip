@@ -205,8 +205,7 @@ pub fn spawn_clipboard_monitor<R: Runtime>(app: AppHandle<R>) {
     };
 
     std::thread::spawn(move || {
-        let mut master = Master::new(handler);
-        if let Err(e) = master.run() {
+        if let Err(e) = Master::new(handler).and_then(|mut master| master.run()) {
             eprintln!("[clipboard-monitor] stopped: {}", e);
         }
     });

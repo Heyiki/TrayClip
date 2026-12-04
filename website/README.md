@@ -59,6 +59,7 @@ No animation dependency or external particle service is used.
 The main preview runs in a same-origin iframe with the production `WindowBar`, `ClipList`, `ClipCard`, `GroupBar`, `GroupSelect`, Radix menus and desktop CSS. The frame isolates desktop styling, portals and document-wide keyboard handlers from the website. Its Vite-only i18n alias uses the production dictionaries without desktop storage/events. The search framing and in-memory data adapter are demo-specific; desktop settings, updates and system window actions are unavailable.
 
 Visitors can search, select/create/rename/delete groups, move sample clips, pin/unpin, delete, double-click to copy and open the real context menus. Hover actions and two-line previews are unchanged from the production components. Reset and copy feedback stay outside the product window. Language and appearance use origin/source-checked messages without reloading the frame.
+Text multi-selection also uses the production floating toolbar: Shift-click or Shift+Up/Down selects a range, Ctrl-click (Command-click on macOS) toggles individual clips, and Enter or Copy combines sample plain text in displayed list order with newlines. Images and files are not merged; automatic paste and desktop window actions are unavailable in the demo.
 The search field also reuses `ClipTypeToken`: text (plain and rich), image and file filters combine with keywords and groups. Current examples contain text and a file path; the image filter displays the real empty state.
 
 Only an explicit copy action calls `navigator.clipboard.writeText`. The demo never reads the clipboard, captures local content, calls AI services or persists sample records. A strict mock IPC adapter serves sample full text and rejects unavailable desktop commands. Translation retains its real dialog but reports that its service is not connected. AI is disabled. Only the sample's official repository URL can be opened. A secure context (HTTPS on Pages or localhost) and browser permission are required for copying.
@@ -75,3 +76,7 @@ With the website dev server running, `node website/tools/check-preview.mjs` chec
 `node website/tools/check-preference-menu.mjs` checks custom menu selection, keyboard navigation, focus restoration, persistence and responsive light/dark menu bounds.
 
 Browser checks generate disposable screenshots in `website/qa/`. That directory and the build output `dist-website/` are ignored by Git and can be removed after verification.
+
+## Content Maintenance
+
+Update both languages in `src/i18n.ts` when desktop behavior changes, including feature descriptions and FAQs. Keep the static search/share descriptions in `index.html` aligned. Text merging outputs plain text only; automatic paste is Windows-only. URL-toast WebViews are created on demand and destroyed when dismissed, but no fixed memory or installer-size savings are promised on the website.
