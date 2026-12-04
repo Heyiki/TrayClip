@@ -8,8 +8,7 @@ import { hasKeyboardOverlay, hasPrimaryModifier } from "@/lib/keyboard";
 import { isMac } from "@/lib/platform";
 import { Copy, X } from "lucide-react";
 import { Toast } from "@/components/ui/toast";
-
-const isText = (clip: ClipListItem) => clip.content_type === "plain_text" || clip.content_type === "rich_text";
+import { isTextClip, useClipSelection } from "@/hooks/useClipSelection";
 
 interface ClipListProps {
     clips: ClipListItem[];
@@ -53,12 +52,8 @@ export function ClipList({
                          }: ClipListProps) {
     const { t } = useTranslation();
     const [now, setNow] = useState(Date.now);
-    const [selectedIndex, setSelectedIndex] = useState(-1);
-    const selectedIndexRef = useRef(selectedIndex);
-    const activeIdRef = useRef<number | null>(null);
-    const anchorIdRef = useRef<number | null>(null);
-    const [selectedIds, setSelectedIds] = useState<number[]>([]);
-    const selectedIdsRef = useRef<number[]>([]);
+    const { selectedIndex, selectedIds, selectionRef, getActiveIndex,
+        clearSelection, reset, focusIndex, toggle, selectRange } = useClipSelection(clips);
     const [mergeError, setMergeError] = useState<string | null>(null);
     const [merging, setMerging] = useState(false);
     const mergingRef = useRef(false);
@@ -67,40 +62,29 @@ export function ClipList({
     const internalRef = useRef<HTMLDivElement>(null);
     const scrollElement = scrollRef ?? internalRef;
 
-    const updateSelection = useCallback((ids: number[]) => {
-        selectedIdsRef.current = ids;
-        setSelectedIds(ids);
+    useEffect(() => {
         setMergeError(null);
-    }, []);
-    const clearSelection = useCallback(() => {
-        updateSelection([]);
-        anchorIdRef.current = activeIdRef.current;
-    }, [updateSelection]);
+    }, [selectedIds]);
     const mergeCopy = useCallback(async () => {
         if (mergingRef.current) return;
-        const selection = selectedIdsRef.current;
-        const ids = clips.filter(clip => selection.includes(clip.id) && isText(clip)).map(clip => clip.id);
+        const selection = selectionRef.current.ids;
+        const selected = new Set(selection);
+        const ids = clips.filter(clip => selected.has(clip.id) && isTextClip(clip)).map(clip => clip.id);
         if (!ids.length) return;
         mergingRef.current = true;
         setMerging(true);
         setMergeError(null);
         try {
             await onMergeCopy(ids);
-            if (selectedIdsRef.current === selection) clearSelection();
+            if (selectionRef.current.ids === selection) clearSelection();
         } catch (error) {
             console.error("[TrayClip] merged copy failed:", error);
-            if (selectedIdsRef.current === selection) setMergeError(t.mergeCopyFailed);
+            if (selectionRef.current.ids === selection) setMergeError(t.mergeCopyFailed);
         } finally {
             mergingRef.current = false;
             setMerging(false);
         }
     }, [clips, onMergeCopy, clearSelection, t.mergeCopyFailed]);
-    const selectRange = useCallback((index: number) => {
-        const anchor = clips.findIndex(clip => clip.id === anchorIdRef.current);
-        const start = anchor < 0 ? index : anchor;
-        if (anchor < 0) anchorIdRef.current = clips[index].id;
-        updateSelection(clips.slice(Math.min(start, index), Math.max(start, index) + 1).filter(isText).map(clip => clip.id));
-    }, [clips, updateSelection]);
     const selectRow = (event: React.MouseEvent, index: number) => {
         const target = event.target as HTMLElement;
         if (event.button !== 0 || target.closest("[role='dialog'], [role='alertdialog'], [role='menu']")) return;
@@ -110,38 +94,20 @@ export function ClipList({
         if (modified) {
             event.preventDefault();
             event.stopPropagation();
-            if (!isText(clips[index])) return;
+            if (!isTextClip(clips[index])) return;
         }
         cancelAnimationFrame(flushRafRef.current);
         flushRafRef.current = 0;
         pendingDeltaRef.current = 0;
-        activeIdRef.current = clips[index].id;
-        selectedIndexRef.current = index;
-        setSelectedIndex(index);
         scrollElement.current?.focus({ preventScroll: true });
         if (event.shiftKey) {
             selectRange(index);
         } else if (primary) {
-            const id = clips[index].id;
-            updateSelection(selectedIdsRef.current.includes(id)
-                ? selectedIdsRef.current.filter(selected => selected !== id)
-                : [...selectedIdsRef.current, id]);
-            anchorIdRef.current = id;
+            toggle(index);
         } else {
-            clearSelection();
-            anchorIdRef.current = clips[index].id;
+            focusIndex(index);
         }
     };
-
-    useEffect(() => {
-        const surviving = selectedIdsRef.current.filter(id => clips.some(clip => clip.id === id && isText(clip)));
-        if (surviving.length !== selectedIdsRef.current.length) updateSelection(surviving);
-        const index = clips.findIndex(clip => clip.id === activeIdRef.current);
-        selectedIndexRef.current = index;
-        setSelectedIndex(index);
-        if (index < 0) activeIdRef.current = null;
-        if (!clips.some(clip => clip.id === anchorIdRef.current)) anchorIdRef.current = null;
-    }, [clips, updateSelection]);
 
     useEffect(() => {
         clearSelection();
@@ -184,11 +150,7 @@ export function ClipList({
         cancelAnimationFrame(flushRafRef.current);
         flushRafRef.current = 0;
         pendingDeltaRef.current = 0;
-        setSelectedIndex(-1);
-        selectedIndexRef.current = -1;
-        activeIdRef.current = null;
-        anchorIdRef.current = null;
-        clearSelection();
+        reset();
         virtualizer.scrollToIndex(0, { align: "start" });
     }, [scrollResetKey]);
 
@@ -226,12 +188,12 @@ export function ClipList({
                 return;
             }
             if (!editable && !e.ctrlKey && !e.metaKey && !e.altKey) {
-                if (e.key === "Escape" && selectedIdsRef.current.length) {
+                if (e.key === "Escape" && selectionRef.current.ids.length) {
                     e.preventDefault();
                     clearSelection();
                     return;
                 }
-                if (!e.shiftKey && e.key === "Enter" && selectedIdsRef.current.length) {
+                if (!e.shiftKey && e.key === "Enter" && selectionRef.current.ids.length) {
                     e.preventDefault();
                     if (!e.repeat) void mergeCopy();
                     return;
@@ -239,15 +201,11 @@ export function ClipList({
                 if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
                     e.preventDefault();
                     const delta = e.key === "ArrowDown" ? 1 : -1;
-                    const current = selectedIndexRef.current;
+                    const current = getActiveIndex();
                     let next = current < 0 ? (delta > 0 ? 0 : clips.length - 1) : current + delta;
-                    while (next >= 0 && next < clips.length && !isText(clips[next])) next += delta;
+                    while (next >= 0 && next < clips.length && !isTextClip(clips[next])) next += delta;
                     if (next < 0 || next >= clips.length) return;
-                    if (anchorIdRef.current === null && current >= 0) anchorIdRef.current = clips[current].id;
                     selectRange(next);
-                    activeIdRef.current = clips[next].id;
-                    selectedIndexRef.current = next;
-                    setSelectedIndex(next);
                     virtualizer.scrollToIndex(next, { align: "auto" });
                     return;
                 }
@@ -259,20 +217,17 @@ export function ClipList({
                 cancelAnimationFrame(flushRafRef.current);
                 flushRafRef.current = 0;
                 pendingDeltaRef.current = 0;
-                selectedIndexRef.current = 0;
-                activeIdRef.current = clips[0].id;
-                anchorIdRef.current = clips[0].id;
-                clearSelection();
-                setSelectedIndex(0);
+                focusIndex(0);
                 scrollElement.current?.focus({ preventScroll: true });
                 virtualizer.scrollToIndex(0, { align: "auto" });
                 return;
             }
             // Focused row controls handle Enter themselves, independent of the arrow selection.
             if (target?.closest("[data-clip-card]") && e.key === "Enter") return;
-            if (e.key === "Enter" && selectedIndexRef.current >= 0 && clips[selectedIndexRef.current]) {
+            const activeIndex = getActiveIndex();
+            if (e.key === "Enter" && activeIndex >= 0 && clips[activeIndex]) {
                 e.preventDefault();
-                onRecopy(clips[selectedIndexRef.current].id);
+                onRecopy(clips[activeIndex].id);
                 return;
             }
             if (!target) return;
@@ -293,15 +248,11 @@ export function ClipList({
                     const delta = pendingDeltaRef.current;
                     pendingDeltaRef.current = 0;
                     if (delta === 0) return;
-                    setSelectedIndex((prev) => {
-                        const next = prev === -1 ? 0 : prev + delta;
-                        const clamped = Math.max(0, Math.min(clips.length - 1, next));
-                        selectedIndexRef.current = clamped;
-                        activeIdRef.current = clips[clamped].id;
-                        anchorIdRef.current = clips[clamped].id;
-                        virtualizer.scrollToIndex(clamped, { align: "auto" });
-                        return clamped;
-                    });
+                    const current = getActiveIndex();
+                    const next = current === -1 ? 0 : current + delta;
+                    const clamped = Math.max(0, Math.min(clips.length - 1, next));
+                    focusIndex(clamped);
+                    virtualizer.scrollToIndex(clamped, { align: "auto" });
                 });
             }
         };
@@ -312,7 +263,7 @@ export function ClipList({
             flushRafRef.current = 0;
             pendingDeltaRef.current = 0;
         };
-    }, [clips, onRecopy, scrollElement, searchNavigationReady, virtualizer, clearSelection, mergeCopy, selectRange]);
+    }, [clips, onRecopy, scrollElement, searchNavigationReady, virtualizer, clearSelection, mergeCopy, selectRange, getActiveIndex, focusIndex, selectionRef]);
 
     const measureRef = useCallback(
         (el: HTMLDivElement | null) => {

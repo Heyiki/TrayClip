@@ -12,6 +12,7 @@ mod ocr;
 mod paths;
 mod placement;
 mod source_app;
+mod url_toast;
 
 #[cfg(test)]
 #[path = "../distribution_config.rs"]
@@ -467,6 +468,7 @@ fn main() {
             app.manage(TrayState {
                 tray: Mutex::new(None),
             });
+            app.manage(url_toast::ToastState::default());
             {
                 let state = app.state::<AppState>();
                 #[cfg(target_os = "linux")]
@@ -502,16 +504,6 @@ fn main() {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                         api.prevent_close();
                         let _ = w.emit("close-requested", ());
-                    }
-                });
-            }
-
-            // Auto-hide url-toast window on focus loss
-            if let Some(ut) = app.get_webview_window("url-toast") {
-                let w = ut.clone();
-                ut.on_window_event(move |event| {
-                    if let tauri::WindowEvent::Focused(false) = event {
-                        let _ = w.hide();
                     }
                 });
             }
@@ -569,7 +561,8 @@ fn main() {
             commands::reload_global_shortcuts,
             commands::backup_data,
             commands::restore_backup,
-            commands::bing_translate
+            commands::bing_translate,
+            url_toast::url_toast_ready
         ])
         .run(tauri::generate_context!())
         .expect("error while running trayclip");

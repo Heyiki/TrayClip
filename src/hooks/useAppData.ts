@@ -18,7 +18,7 @@ import {
 } from "@/lib/api";
 import { useSettings } from "@/hooks/useSettings";
 import { CLIP_TYPE_FILTER_VALUES, FALLBACK_BOOTSTRAP } from "@/lib/constants";
-import type { BootstrapPayload, ClipContentType, ClipTypeFilter, ListClipsRequest } from "@/lib/types";
+import type { BootstrapPayload, ClipContentType, ClipTypeFilter, ListClipsRequest, ListClipsResponse } from "@/lib/types";
 
 const CLIPS_PAGE_SIZE = 50;
 
@@ -89,6 +89,16 @@ export function useAppData() {
         } catch { /* ignore */ }
     }, []);
 
+    const commitClips = useCallback((clips: ListClipsResponse, page: number, keyword: string, append = false) => {
+        clipsPageRef.current = page;
+        clipsHasMoreRef.current = clips.has_more;
+        setState(prev => ({
+            ...prev,
+            clips: append ? { ...clips, items: [...prev.clips.items, ...clips.items] } : clips,
+        }));
+        setLoadedClipsKeyword(keyword);
+    }, []);
+
     const loadClips = useCallback(async (groupId?: number | null, keyword?: string) => {
         const requestId = ++clipsRequestIdRef.current;
         clipsLoadingRef.current = true;
@@ -98,15 +108,12 @@ export function useAppData() {
             clipsKeywordRef.current = query;
             const clips = await listClips(clipsQuery(1, gid, query, CLIP_TYPE_FILTER_VALUES[clipsTypeRef.current]));
             if (requestId !== clipsRequestIdRef.current) return;
-            clipsPageRef.current = 1;
-            clipsHasMoreRef.current = clips.has_more;
-            setState((prev) => ({ ...prev, clips }));
-            setLoadedClipsKeyword(query);
+            commitClips(clips, 1, query);
         } catch { /* ignore */ }
         finally {
             if (requestId === clipsRequestIdRef.current) clipsLoadingRef.current = false;
         }
-    }, []);
+    }, [commitClips]);
 
     const loadMoreClips = useCallback(async () => {
         if (clipsLoadingRef.current || !clipsHasMoreRef.current) return;
@@ -117,21 +124,12 @@ export function useAppData() {
         try {
             const nextClips = await listClips(clipsQuery(nextPage, selectedGroupIdRef.current, query, CLIP_TYPE_FILTER_VALUES[clipsTypeRef.current]));
             if (requestId !== clipsRequestIdRef.current) return;
-            clipsPageRef.current = nextPage;
-            clipsHasMoreRef.current = nextClips.has_more;
-            setState((prev) => ({
-                ...prev,
-                clips: {
-                    items: [...prev.clips.items, ...nextClips.items],
-                    total: nextClips.total,
-                    has_more: nextClips.has_more,
-                },
-            }));
+            commitClips(nextClips, nextPage, query, true);
         } catch { /* ignore */ }
         finally {
             if (requestId === clipsRequestIdRef.current) clipsLoadingRef.current = false;
         }
-    }, []);
+    }, [commitClips]);
 
     const reloadLoadedClips = useCallback(async () => {
         const requestId = ++clipsRequestIdRef.current;
@@ -146,38 +144,31 @@ export function useAppData() {
             );
             if (requestId !== clipsRequestIdRef.current) return;
             const lastResponse = responses[responses.length - 1];
-            setState((prev) => ({
-                ...prev,
-                clips: {
-                    items: responses.flatMap((response) => response.items),
-                    total: lastResponse.total,
-                    has_more: lastResponse.has_more,
-                },
-            }));
-            clipsPageRef.current = loadedPage;
-            clipsHasMoreRef.current = lastResponse.has_more;
-            setLoadedClipsKeyword(query);
+            commitClips({
+                ...lastResponse,
+                items: responses.flatMap(response => response.items),
+            }, loadedPage, query);
         } catch { /* ignore */ }
         finally {
             if (requestId === clipsRequestIdRef.current) clipsLoadingRef.current = false;
         }
-    }, []);
+    }, [commitClips]);
 
     const loadAll = useCallback(async () => {
         const requestId = ++clipsRequestIdRef.current;
         clipsLoadingRef.current = true;
+        const query = clipsKeywordRef.current;
+        const request = clipsQuery(1, selectedGroupIdRef.current, query, CLIP_TYPE_FILTER_VALUES[clipsTypeRef.current]);
         for (let i = 0; i < 3; i++) {
             try {
                 const [, groups, clips] = await Promise.all([
                     loadConfig(),
                     listGroups(),
-                    listClips(clipsQuery(1, selectedGroupIdRef.current, clipsKeywordRef.current, CLIP_TYPE_FILTER_VALUES[clipsTypeRef.current])),
+                    listClips(request),
                 ]);
                 if (requestId !== clipsRequestIdRef.current) return;
-                clipsPageRef.current = 1;
-                clipsHasMoreRef.current = clips.has_more;
-                setState({ groups, clips });
-                setLoadedClipsKeyword(clipsKeywordRef.current);
+                setState(prev => ({ ...prev, groups }));
+                commitClips(clips, 1, query);
                 clipsLoadingRef.current = false;
                 return;
             } catch {
@@ -185,7 +176,7 @@ export function useAppData() {
             }
         }
         if (requestId === clipsRequestIdRef.current) clipsLoadingRef.current = false;
-    }, [loadConfig]);
+    }, [loadConfig, commitClips]);
 
     // Startup: load everything, then show window
     useEffect(() => {

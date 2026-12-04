@@ -11,6 +11,9 @@ process.env.TAURI_ENV_VERSION ??= tauriConf.version;
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
+  optimizeDeps: {
+    entries: ["index.html", "scripts/ocr/ui.html"],
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

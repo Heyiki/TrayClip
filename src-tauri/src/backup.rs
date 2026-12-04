@@ -221,6 +221,10 @@ pub(crate) fn stage_restore(zip_path: String, root_dir: &std::path::Path, marker
         total_bytes += written;
     }
 
+    if !staging_dir.join("trayclip.db").is_file() {
+        return Err("backup is missing trayclip.db".into());
+    }
+
     // Write the restore marker. Only the first line (the staging path) is consumed now —
     // the destination is recomputed on startup — but the second line is kept so that an
     // older build can still interpret a marker written by this one.
@@ -300,6 +304,59 @@ mod tests {
         let markers = dir.path().join("markers");
         assert!(stage_restore(archive_path.to_string_lossy().into_owned(), dir.path(), &markers).is_err());
         assert!(!markers.join(".restore-pending").exists());
+    }
+
+    #[test]
+    fn restore_accepts_stored_and_deflated_backups() {
+        for method in [zip::CompressionMethod::Stored, zip::CompressionMethod::Deflated] {
+            let dir = tempfile::tempdir().unwrap();
+            let archive_path = dir.path().join("backup.zip");
+            let mut archive = zip::ZipWriter::new(std::fs::File::create(&archive_path).unwrap());
+            archive.start_file("trayclip.db",
+                zip::write::SimpleFileOptions::default().compression_method(method)).unwrap();
+            archive.write_all(b"snapshot").unwrap();
+            archive.finish().unwrap();
+            let markers = dir.path().join("markers");
+            stage_restore(archive_path.to_string_lossy().into_owned(), dir.path(), &markers).unwrap();
+            let marker = std::fs::read_to_string(markers.join(".restore-pending")).unwrap();
+            let staging = std::path::PathBuf::from(marker.lines().next().unwrap());
+            assert_eq!(std::fs::read(staging.join("trayclip.db")).unwrap(), b"snapshot");
+            std::fs::remove_dir_all(staging).unwrap();
+        }
+    }
+
+    #[test]
+    fn restore_rejects_empty_archives_without_scheduling_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive_path = dir.path().join("empty.zip");
+        zip::ZipWriter::new(std::fs::File::create(&archive_path).unwrap()).finish().unwrap();
+        let markers = dir.path().join("markers");
+        assert!(stage_restore(archive_path.to_string_lossy().into_owned(), dir.path(), &markers).is_err());
+        assert!(!markers.join(".restore-pending").exists());
+    }
+
+    #[test]
+    fn restore_rejects_unknown_compression_without_touching_live_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive_path = dir.path().join("unsupported.zip");
+        let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        archive.start_file("trayclip.db",
+            zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+        archive.write_all(b"snapshot").unwrap();
+        let mut bytes = archive.finish().unwrap().into_inner();
+        // Change the method in both ZIP headers; 255 is deliberately unsupported.
+        for (signature, offset) in [(b"PK\x03\x04", 8), (b"PK\x01\x02", 10)] {
+            let index = bytes.windows(4).position(|part| part == signature).unwrap();
+            bytes[index + offset..index + offset + 2].copy_from_slice(&255u16.to_le_bytes());
+        }
+        std::fs::write(&archive_path, bytes).unwrap();
+        let live = dir.path().join("live");
+        std::fs::create_dir(&live).unwrap();
+        std::fs::write(live.join("trayclip.db"), b"unchanged").unwrap();
+        let markers = dir.path().join("markers");
+        assert!(stage_restore(archive_path.to_string_lossy().into_owned(), &live, &markers).is_err());
+        assert!(!markers.join(".restore-pending").exists());
+        assert_eq!(std::fs::read(live.join("trayclip.db")).unwrap(), b"unchanged");
     }
 
     #[test]

@@ -30,6 +30,7 @@
       {
         "title": "TrayClip URL Toast",
         "label": "url-toast",
+        "create": false,
         "width": 220,
         "height": 44,
         "resizable": false,

@@ -2,7 +2,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use clipboard_master::{ClipboardHandler, CallbackResult, Master};
 
-use crate::{app_state::AppState, clipboard, commands, db, managed_images, source_app};
+use crate::{app_state::AppState, clipboard, db, managed_images, source_app, url_toast};
 
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
@@ -145,14 +145,14 @@ impl<R: Runtime> ClipboardHandler for Monitor<R> {
                     let seq = unsafe { GetClipboardSequenceNumber() };
                     if seq != self.last_toast_seq {
                         self.last_toast_seq = seq;
-                        commands::show_url_toast_window(&self.app, &url);
+                        url_toast::show(&self.app, &url);
                     }
                 }
                 // Non-Windows: signature — only fires when content changes
                 #[cfg(not(target_os = "windows"))]
                 {
                     if last_signature.as_ref() != Some(&signature) {
-                        commands::show_url_toast_window(&self.app, &url);
+                        url_toast::show(&self.app, &url);
                     }
                 }
             }

@@ -1,4 +1,4 @@
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 
@@ -329,31 +329,6 @@ fn simulate_paste() -> Result<(), String> {
         return Err("SendInput failed".into());
     }
     Ok(())
-}
-
-/// `url-toast` window geometry as configured in `tauri.conf.json`, in logical pixels. Only
-/// used until the platform reports the real size.
-const TOAST_LOGICAL_WIDTH: f64 = 220.0;
-const TOAST_LOGICAL_HEIGHT: f64 = 44.0;
-/// Offsets from the cursor, also logical so the toast keeps the same visual gap at any scale.
-const TOAST_CURSOR_GAP_LOGICAL: f64 = 16.0;
-const TOAST_CURSOR_LIFT_LOGICAL: f64 = 50.0;
-
-/// Generic helper that works with any runtime — callable from monitor or commands.
-pub fn show_url_toast_window<R: tauri::Runtime>(app: &AppHandle<R>, url: &str) {
-    if let Some(window) = app.webview_windows().get("url-toast").cloned() {
-        let _ = window.emit("url-toast://show", url);
-        // Same placement rules as the main window: the screen under the pointer, so a link
-        // copied on one display never parks the toast against another display's edge.
-        crate::placement::place(
-            &window,
-            "follow_mouse",
-            (TOAST_LOGICAL_WIDTH, TOAST_LOGICAL_HEIGHT),
-            (TOAST_CURSOR_GAP_LOGICAL, -TOAST_CURSOR_LIFT_LOGICAL),
-        );
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
 }
 
 // --- HTTP ---

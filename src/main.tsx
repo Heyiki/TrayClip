@@ -1,8 +1,6 @@
 import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { I18nProvider } from "./lib/i18n";
-import App from "./App";
-import UrlToast from "./UrlToast";
 import { isMac } from "./lib/platform";
 import "./index.css";
 
@@ -20,10 +18,12 @@ document.addEventListener("contextmenu", (e) => {
     }
 });
 
-const Root = label === "url-toast" ? <UrlToast /> : <App />;
-
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-    <I18nProvider>
-        {Root}
-    </I18nProvider>,
-);
+async function mount() {
+    const { default: Root } = await (label === "url-toast" ? import("./UrlToast") : import("./App"));
+    ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+        <I18nProvider>
+            <Root />
+        </I18nProvider>,
+    );
+}
+void mount();

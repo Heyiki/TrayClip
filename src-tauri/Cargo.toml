@@ -20,11 +20,12 @@ r2d2 = "0.8"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-reqwest = { version = "0.12", features = ["blocking", "json", "rustls-tls"], default-features = false }
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
 sha2 = "0.10"
 tempfile = "3"
 tokio = { version = "1", features = ["sync", "macros"] }
-zip = "2"
+zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # `devtools` is not listed on purpose: wry exposes devtools in debug builds through
 # `cfg(debug_assertions)`, the feature only unlocks them in release builds.
 tauri = { version = "2.11.2", features = ["protocol-asset", "tray-icon", "macos-private-api", "image-png"] }
