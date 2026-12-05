@@ -4,10 +4,6 @@ use ort::session::{
 };
 
 use crate::ocr_error::OcrError;
-use std::sync::LazyLock;
-
-static ENVIRONMENT: LazyLock<Result<ort::environment::Environment, ort::Error>> =
-    LazyLock::new(|| ort::init().with_telemetry(false).build());
 
 pub trait BaseNet {
     fn new() -> Self;
@@ -17,19 +13,13 @@ pub trait BaseNet {
         num_thread: usize,
         builder_fn: Option<fn(SessionBuilder) -> Result<SessionBuilder, ort::Error>>,
     ) -> Result<SessionBuilder, OcrError> {
-        let environment = ENVIRONMENT
-            .as_ref()
-            .map_err(|error| ort::Error::new(error.to_string()))?;
-        let builder = Session::builder(environment)?;
+        let builder = Session::builder()?;
         let builder = match builder_fn {
             Some(custom) => custom(builder)?,
             None => builder
-                .with_optimization_level(GraphOptimizationLevel::Level2)
-                .map_err(ort::Error::from)?
-                .with_intra_threads(num_thread)
-                .map_err(ort::Error::from)?
-                .with_inter_threads(num_thread)
-                .map_err(ort::Error::from)?,
+                .with_optimization_level(GraphOptimizationLevel::Level2)?
+                .with_intra_threads(num_thread)?
+                .with_inter_threads(num_thread)?,
         };
 
         Ok(builder)
@@ -40,9 +30,9 @@ pub trait BaseNet {
 
     fn init(&mut self, session: Session) {
         let input_names: Vec<String> = session
-            .inputs()
+            .inputs
             .iter()
-            .map(|input| input.name().to_owned())
+            .map(|input| input.name.clone())
             .collect();
 
         self.set_input_names(input_names);

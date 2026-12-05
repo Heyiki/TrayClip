@@ -10,8 +10,8 @@ description = "PaddleOCR ONNX inference with application-selected image formats"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 imageproc = { version = "0.25", default-features = false, features = ["rayon"] }
-ndarray = "0.17"
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["ndarray"] }
+ndarray = "0.16"
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["ndarray"] }
 geo-types = "0.7"
 geo-clipper = "0.9"
 clipper-sys = "0.8"
