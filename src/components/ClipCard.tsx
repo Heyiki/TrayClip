@@ -376,11 +376,9 @@ export const ClipCard = memo(function ClipCard({
         </ContextMenuTrigger>
 
         <ContextMenuContent>
-          {clip.source_identity && onExcludeApp && !settings.excluded_apps.some(app => sameSourceApp(app, clip.source_identity!)) ? (
-              <ContextMenuItem onClick={() => onExcludeApp(clip.source_identity!)}>
-                {t.excludeSourceApp}
-              </ContextMenuItem>
-          ) : null}
+          <ContextMenuItem onClick={() => void handleJsonCopy()}>
+            {json ? t.jsonCopy : t.copy}
+          </ContextMenuItem>
           {previewPaths.length === 1 && !previewPaths[0].toLowerCase().endsWith(".svg") && !previewPaths[0].toLowerCase().endsWith(".ico") ? (
               <ContextMenuItem onClick={() => setOcrOpen(true)}>
                 <ScanText className="size-4" />{t.ocrRecognize}
@@ -391,9 +389,6 @@ export const ClipCard = memo(function ClipCard({
                 {t.openLink}
               </ContextMenuItem>
           ) : null}
-          <ContextMenuItem onClick={() => void handleJsonCopy()}>
-            {json ? t.jsonCopy : t.copy}
-          </ContextMenuItem>
           {hasText ? (
               <>
                 <ContextMenuSeparator />
@@ -414,6 +409,14 @@ export const ClipCard = memo(function ClipCard({
                 </ContextMenuItem>
                 <ContextMenuItem onClick={() => void withFullText(handleSummarize)}>
                   {t.aiSummarize}
+                </ContextMenuItem>
+              </>
+          ) : null}
+          {clip.source_identity && onExcludeApp && !settings.excluded_apps.some(app => sameSourceApp(app, clip.source_identity!)) ? (
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuItem onClick={() => onExcludeApp(clip.source_identity!)}>
+                  {t.excludeSourceApp}
                 </ContextMenuItem>
               </>
           ) : null}

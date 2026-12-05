@@ -55,6 +55,14 @@ async function main() {
         assert.equal(await page.getByRole("menuitem", { name: "停止采集此应用" }).count(), 0);
         await page.keyboard.press("Escape");
         await cards.first().click({ button: "right" });
+        const menu = page.getByRole("menu");
+        const items = menu.getByRole("menuitem");
+        assert.equal(await items.first().innerText(), "复制", "Copy should be the first action");
+        assert.equal(await items.last().innerText(), "停止采集此应用",
+            "Application capture settings should follow content actions");
+        assert.equal(await items.last().evaluate(element =>
+                element.previousElementSibling?.getAttribute("role")), "separator",
+            "Application capture settings should be separated from content actions");
         await page.getByRole("menuitem", { name: "停止采集此应用" }).click();
         await page.getByRole("alertdialog").waitFor();
         await page.getByRole("button", { name: "取消", exact: true }).click();
