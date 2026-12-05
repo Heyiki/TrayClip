@@ -11,6 +11,7 @@ mod monitor;
 mod ocr;
 mod paths;
 mod placement;
+mod qr;
 mod source_app;
 mod url_toast;
 
@@ -545,6 +546,7 @@ fn main() {
             ocr::install_ocr,
             ocr::cancel_ocr_install,
             ocr::recognize_clip_image,
+            qr::recognize_qr_codes,
             commands::pin_toggle,
             commands::save_group,
             commands::delete_group,

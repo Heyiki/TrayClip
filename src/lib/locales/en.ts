@@ -191,4 +191,17 @@ export const en: typeof zh = {
   bingSource: "Translated by Bing",
 
   jsonCopy: "Copy as formatted JSON",
+  qrRecognize: "Scan code",
+  qrTitle: "Scan results",
+  qrWorking: "Scanning...",
+  qrEmpty: "No readable QR codes found.",
+  qrFailed: "Could not scan the image. Reopen the dialog to try again.",
+  qrUnavailable: "The image is unavailable or does not belong to this record.",
+  qrFormat: "Only PNG images are currently supported.",
+  qrTooLarge: "Use a PNG image no larger than 4096 × 4096 pixels and 32 MiB.",
+  qrInvalidImage: "Cannot read this PNG image. The file may be damaged.",
+  qrEncoding: "The QR content is not supported UTF-8 text.",
+  qrBusy: "Another scan is running. Please try again shortly.",
+  qrCopyFailed: "Could not copy. Please retry.",
+  qrOpenFailed: "Could not open the link. Copy it and open it manually.",
 };

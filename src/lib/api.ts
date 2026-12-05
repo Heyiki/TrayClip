@@ -65,6 +65,8 @@ export const installOcr = (archivePath: string | null, onProgress: (progress: Oc
 };
 export const recognizeClipImage = (clipId: number, imagePath: string) =>
     invoke<string>("recognize_clip_image", { clipId, imagePath });
+export const recognizeQrCodes = (clipId: number, imagePath: string) =>
+    invoke<string[]>("recognize_qr_codes", { clipId, imagePath });
 export const saveGroup = (groupId: number | null, groupName: string) => invoke<ClipGroup>("save_group", { groupId, groupName });
 export const deleteGroup = (groupId: number) => invoke("delete_group", { groupId });
 export const moveClipToGroup = (clipId: number, groupId: number | null) => invoke("move_clip_to_group", { clipId, groupId });

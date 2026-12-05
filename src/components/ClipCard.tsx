@@ -1,5 +1,5 @@
-import { memo, useCallback, useMemo, useState } from "react";
-import { Copy, Expand, FileText, Files, Image, Pin, PinOff, ScanText, Trash2 } from "lucide-react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { Braces, Copy, Expand, ExternalLink, FileText, Files, Image, Languages, ListFilter, Pin, PinOff, QrCode, ScanText, ShieldBan, TextSearch, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AppSettings, ClipGroup, ClipListItem, SourceApp } from "@/lib/types";
 import { sameSourceApp } from "@/lib/capture-exclusions";
@@ -20,6 +20,7 @@ import { LLMResultDialog } from "@/components/LLMResultDialog";
 import { TranslateDialog } from "@/components/TranslateDialog";
 import { ImagePreviewDialog } from "@/components/ImagePreviewDialog";
 import { OcrDialog } from "@/components/OcrDialog";
+import { QrDialog } from "@/components/QrDialog";
 import { getClipText, recopyImage } from "@/lib/api";
 import { formatClipTime } from "@/lib/clip-time";
 
@@ -128,6 +129,8 @@ export const ClipCard = memo(function ClipCard({
   const { llmState, enabled: llmEnabled, config: llmConfig, close: closeLlmDialog, handleExtractKeywords, handleSummarize } = useClipLlm(settings);
   const [translateOpen, setTranslateOpen] = useState(false);
   const [ocrOpen, setOcrOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const qrRequested = useRef(false);
   const [translateText, setTranslateText] = useState<string | null>(null);
 
   // A list row only carries a preview, so anything that works on the whole clip has to read
@@ -331,6 +334,9 @@ export const ClipCard = memo(function ClipCard({
             {ocrOpen && previewPaths[0] ? (
                 <OcrDialog clipId={clip.id} imagePath={previewPaths[0]} onClose={() => setOcrOpen(false)} />
             ) : null}
+            {qrOpen && previewPaths[0] ? (
+                <QrDialog clipId={clip.id} imagePath={previewPaths[0]} onClose={() => setQrOpen(false)} />
+            ) : null}
             {previewPaths.length > 0 ? (
                 <ImagePreviewDialog
                     open={previewOpen}
@@ -375,10 +381,22 @@ export const ClipCard = memo(function ClipCard({
           </div>
         </ContextMenuTrigger>
 
-        <ContextMenuContent>
+        <ContextMenuContent onCloseAutoFocus={event => {
+          if (qrRequested.current) {
+            event.preventDefault();
+            qrRequested.current = false;
+            setQrOpen(true);
+          }
+        }}>
           <ContextMenuItem onClick={() => void handleJsonCopy()}>
+            {json ? <Braces className="size-4" /> : <Copy className="size-4" />}
             {json ? t.jsonCopy : t.copy}
           </ContextMenuItem>
+          {previewPaths.length === 1 && previewPaths[0].toLowerCase().endsWith(".png") ? (
+              <ContextMenuItem onSelect={() => { qrRequested.current = true; }}>
+                <QrCode className="size-4" />{t.qrRecognize}
+              </ContextMenuItem>
+          ) : null}
           {previewPaths.length === 1 && !previewPaths[0].toLowerCase().endsWith(".svg") && !previewPaths[0].toLowerCase().endsWith(".ico") ? (
               <ContextMenuItem onClick={() => setOcrOpen(true)}>
                 <ScanText className="size-4" />{t.ocrRecognize}
@@ -386,7 +404,7 @@ export const ClipCard = memo(function ClipCard({
           ) : null}
           {clip.has_url ? (
               <ContextMenuItem onClick={() => void handleOpenLink()}>
-                {t.openLink}
+                <ExternalLink className="size-4" />{t.openLink}
               </ContextMenuItem>
           ) : null}
           {hasText ? (
@@ -398,17 +416,17 @@ export const ClipCard = memo(function ClipCard({
                       setTranslateOpen(true);
                     })}
                 >
-                  {t.translate}
+                  <Languages className="size-4" />{t.translate}
                 </ContextMenuItem>
               </>
           ) : null}
           {llmEnabled && hasText ? (
               <>
                 <ContextMenuItem onClick={() => void withFullText(handleExtractKeywords)}>
-                  {t.extractKeywords}
+                  <TextSearch className="size-4" />{t.extractKeywords}
                 </ContextMenuItem>
                 <ContextMenuItem onClick={() => void withFullText(handleSummarize)}>
-                  {t.aiSummarize}
+                  <ListFilter className="size-4" />{t.aiSummarize}
                 </ContextMenuItem>
               </>
           ) : null}
@@ -416,7 +434,7 @@ export const ClipCard = memo(function ClipCard({
               <>
                 <ContextMenuSeparator />
                 <ContextMenuItem onClick={() => onExcludeApp(clip.source_identity!)}>
-                  {t.excludeSourceApp}
+                  <ShieldBan className="size-4" />{t.excludeSourceApp}
                 </ContextMenuItem>
               </>
           ) : null}

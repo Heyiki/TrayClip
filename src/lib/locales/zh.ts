@@ -199,4 +199,17 @@ export const zh = {
 
   // 右键菜单
   jsonCopy: "JSON 格式化复制",
+  qrRecognize: "扫码识别",
+  qrTitle: "识别结果",
+  qrWorking: "正在识别...",
+  qrEmpty: "未检测到可识别的二维码。",
+  qrFailed: "扫码识别失败，请重新打开后再试。",
+  qrUnavailable: "图片不可用，或不属于此记录。",
+  qrFormat: "目前仅支持 PNG 图片。",
+  qrTooLarge: "图片过大，请使用不超过 4096 × 4096 像素、32 MiB 的 PNG 图片。",
+  qrInvalidImage: "无法读取此 PNG 图片，文件可能已损坏。",
+  qrEncoding: "二维码内容不是支持的 UTF-8 文本。",
+  qrBusy: "另一个扫码识别任务正在运行，请稍后再试。",
+  qrCopyFailed: "复制失败，请重试。",
+  qrOpenFailed: "无法打开链接，请复制后手动打开。",
 };
