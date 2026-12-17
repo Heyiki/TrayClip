@@ -1,6 +1,6 @@
 [package]
 name = "trayclip"
-version = "0.3.7"
+version = "0.4.0"
 description = "Pure local clipboard tool"
 authors = ["Heyiki"]
 edition = "2021"
