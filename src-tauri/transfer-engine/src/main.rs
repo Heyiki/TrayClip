@@ -1,0 +1,265 @@
+mod channel;
+mod transfer;
+use anyhow::{ensure, Result};
+use channel::Channel;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::{
+    collections::HashMap,
+    io::{self, BufRead},
+    net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    path::PathBuf,
+    sync::{mpsc, Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+const PORT: u16 = 43862;
+#[derive(Deserialize)]
+struct Config {
+    name: String,
+    dir: PathBuf,
+    trusted: HashMap<String, String>,
+}
+#[derive(Serialize, Deserialize)]
+struct Beacon {
+    trayclip_v1: String,
+    name: String,
+    port: u16,
+}
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+enum Command {
+    Send {
+        peer: String,
+        paths: Vec<PathBuf>,
+        text: Option<String>,
+        image: bool,
+    },
+    Cancel,
+    Ack {
+        ok: bool,
+    },
+    Stop,
+}
+struct Active {
+    socket: TcpStream,
+    ack: mpsc::Sender<bool>,
+}
+struct Engine {
+    key: Vec<u8>,
+    config: Config,
+    peers: Mutex<HashMap<String, (SocketAddr, Instant)>>,
+    active: Mutex<Option<Active>>,
+}
+fn emit(value: serde_json::Value) {
+    println!("{value}")
+}
+fn error(e: impl std::fmt::Display) {
+    emit(json!({"type":"error","message":e.to_string()}))
+}
+
+fn discover(
+    engine: Arc<Engine>,
+    id: String,
+    port: u16,
+    local: Ipv4Addr,
+    target: SocketAddr,
+) -> Result<()> {
+    let socket = UdpSocket::bind((local, if local.is_loopback() { 0 } else { PORT }))?;
+    let udp = socket.local_addr()?.port();
+    let beacon = serde_json::to_vec(&Beacon {
+        trayclip_v1: id.clone(),
+        name: engine.config.name.clone(),
+        port,
+    })?;
+    let tx = UdpSocket::bind((local, 0))?;
+    tx.set_broadcast(true)?;
+    thread::spawn(move || loop {
+        let _ = tx.send_to(&beacon, target);
+        thread::sleep(Duration::from_secs(2));
+    });
+    emit(json!({"type":"ready","id":id,"udp":udp,"port":port}));
+    thread::spawn(move || {
+        let mut buf = [0; 1024];
+        loop {
+            let (size, mut addr) = match socket.recv_from(&mut buf) {
+                Ok(packet) => packet,
+                Err(_) => {
+                    thread::sleep(Duration::from_millis(200));
+                    continue;
+                }
+            };
+            if !local_network(addr) {
+                continue;
+            }
+            let Ok(Beacon {
+                trayclip_v1: peer,
+                name,
+                port,
+            }) = serde_json::from_slice(&buf[..size])
+            else {
+                continue;
+            };
+            if peer == id
+                || peer.len() != 64
+                || !peer.bytes().all(|b| b.is_ascii_hexdigit())
+                || port < 1024
+                || name.trim().is_empty()
+                || name.len() > 128
+                || name.chars().any(char::is_control)
+            {
+                continue;
+            }
+            let mut peers = engine.peers.lock().unwrap();
+            peers.retain(|_, (_, time)| time.elapsed().as_secs() < 8);
+            if peers.len() >= 128 && !peers.contains_key(&peer) {
+                continue;
+            }
+            addr.set_port(port);
+            if peers
+                .get(&peer)
+                .is_some_and(|(_, time)| time.elapsed().as_secs() < 1)
+            {
+                continue;
+            }
+            peers.insert(peer.clone(), (addr, Instant::now()));
+            emit(json!({"type":"peer","id":peer,"name":name}));
+        }
+    });
+    Ok(())
+}
+
+impl Engine {
+    fn start(self: &Arc<Self>, socket: TcpStream, cmd: Option<Command>) -> Result<()> {
+        let mut active = self.active.lock().unwrap();
+        ensure!(active.is_none(), "Busy");
+        let (ack, rx) = mpsc::channel();
+        *active = Some(Active {
+            socket: socket.try_clone()?,
+            ack,
+        });
+        let engine = self.clone();
+        thread::spawn(move || {
+            let result = (|| -> Result<()> {
+                let mut link = Channel::connect(socket, &engine.key, cmd.is_some())?;
+                if let Some(Command::Send {
+                    peer,
+                    paths,
+                    text,
+                    image,
+                }) = cmd
+                {
+                    ensure!(peer == link.peer, "Device identity changed");
+                    transfer::send(&mut link, paths, text, image)
+                } else {
+                    if !engine.config.trusted.contains_key(&link.peer) {
+                        // Consume only the first encrypted header before rejecting it.
+                        // Closing with unread data can reset TCP and discard the reply.
+                        link.read(&mut [0; 2048])?;
+                        link.send(b"unpaired")?;
+                        anyhow::bail!("Unpaired device");
+                    }
+                    transfer::receive(&mut link, &engine.config.dir, rx)
+                }
+            })();
+            let mut active = engine.active.lock().unwrap();
+            if let Err(e) = result {
+                error(e)
+            }
+            *active = None;
+            emit(json!({"type":"idle"}));
+        });
+        Ok(())
+    }
+    fn send(self: &Arc<Self>, cmd: Command) -> Result<()> {
+        let Command::Send { ref peer, .. } = cmd else {
+            unreachable!()
+        };
+        ensure!(self.config.trusted.contains_key(peer), "Unpaired device");
+        let (addr, time) = self
+            .peers
+            .lock()
+            .unwrap()
+            .get(peer)
+            .copied()
+            .ok_or_else(|| anyhow::anyhow!("Offline"))?;
+        ensure!(time.elapsed().as_secs() < 8, "Offline");
+        self.start(
+            TcpStream::connect_timeout(&addr, Duration::from_secs(4))?,
+            Some(cmd),
+        )
+    }
+}
+fn local_network(addr: SocketAddr) -> bool {
+    matches!(addr.ip(), std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_link_local() || ip.is_loopback())
+}
+fn main() -> Result<()> {
+    let mut lines = io::stdin().lock().lines();
+    let config: Config = serde_json::from_str(
+        &lines
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("Missing config"))??,
+    )?;
+    let (key, id) = channel::identity()?;
+    let engine = Arc::new(Engine {
+        key,
+        config,
+        peers: Mutex::default(),
+        active: Mutex::default(),
+    });
+    let (local, target) = if cfg!(debug_assertions)
+        && std::env::args().nth(1).as_deref() == Some("--loopback-test")
+    {
+        (Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST)
+    } else {
+        (Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST)
+    };
+    let listener = TcpListener::bind((local, 0))?;
+    discover(
+        engine.clone(),
+        id,
+        listener.local_addr()?.port(),
+        local,
+        (target, PORT).into(),
+    )?;
+    let server = engine.clone();
+    thread::spawn(move || {
+        for socket in listener.incoming().flatten() {
+            if socket.peer_addr().is_ok_and(local_network) {
+                let _ = server.start(socket, None);
+            }
+        }
+    });
+    for line in lines {
+        match serde_json::from_str(&line?)? {
+            Command::Stop => break,
+            Command::Cancel => {
+                if let Some(job) = engine.active.lock().unwrap().as_ref() {
+                    let _ = job.socket.shutdown(Shutdown::Both);
+                }
+            }
+            Command::Ack { ok } => {
+                if let Some(job) = engine.active.lock().unwrap().as_ref() {
+                    let _ = job.ack.send(ok);
+                }
+            }
+            cmd => {
+                if let Err(e) = engine.send(cmd) {
+                    error(e)
+                }
+            }
+        }
+    }
+    if let Some(job) = engine.active.lock().unwrap().as_ref() {
+        let _ = job.socket.shutdown(Shutdown::Both);
+        let _ = job.ack.send(false);
+    }
+    for _ in 0..100 {
+        if engine.active.lock().unwrap().is_none() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}

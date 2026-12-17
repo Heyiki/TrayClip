@@ -7,6 +7,7 @@ dist-website/
 website/qa/
 src-tauri/target/
 src-tauri/ocr-engine/target/
+src-tauri/transfer-engine/target/
 scripts/**/__pycache__/
 
 # IDE

@@ -9,6 +9,7 @@ mod managed_images;
 mod models;
 mod monitor;
 mod ocr;
+mod transfer;
 mod paths;
 mod placement;
 mod qr;
@@ -453,6 +454,7 @@ pub fn register_global_shortcuts(handle: &tauri::AppHandle) -> anyhow::Result<()
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
@@ -470,6 +472,7 @@ fn main() {
                 db::migrate_quick_panel_hotkey_to_main_window(&conn)?;
             }
             app.manage(state);
+            app.manage(transfer::Service::default());
             #[cfg(target_os = "windows")]
             {
                 let state = app.state::<AppState>();
@@ -584,6 +587,7 @@ fn main() {
             commands::update_hotkey_setting,
             commands::hide_window,
             commands::quit_app,
+            transfer::transfer_action,
             commands::check_update,
             commands::unregister_all_shortcuts,
             commands::reload_global_shortcuts,

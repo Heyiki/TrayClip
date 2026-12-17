@@ -1,4 +1,6 @@
-import { CloudDownload, Languages, LoaderCircle, Moon, Settings, Sun, X } from "lucide-react";
+import { ArrowLeftRight, CloudDownload, Languages, LoaderCircle, Moon, Settings, Sun, X } from "lucide-react";
+import { useContext } from "react";
+import { TransferEntry } from "@/hooks/useTransfer";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { TabKey } from "@/lib/types";
 import { useTranslation } from "@/lib/i18n";
@@ -35,7 +37,9 @@ export function WindowBar({
                               onDragStart,
                               onDragEnd,
                           }: WindowBarProps) {
-    const { t } = useTranslation();
+    const { t, locale } = useTranslation();
+    const transfer = useContext(TransferEntry);
+    const transferLabel = locale === "en" ? "LAN transfer" : "局域网互传";
 
     return (
         <header
@@ -62,6 +66,18 @@ export function WindowBar({
                 className="flex flex-shrink-0 items-center"
                 onMouseDown={(e) => e.stopPropagation()}
             >
+                {transfer && (
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                        aria-label={transferLabel}
+                        title={transferLabel}
+                        onClick={() => transfer()}
+                    >
+                        <ArrowLeftRight className="h-3.5 w-3.5" />
+                    </Button>
+                )}
                 <Button
                     variant="ghost"
                     size="icon"

@@ -27,6 +27,10 @@ async function main() {
                 mockWindows('main');
                 mockIPC(async (cmd, args) => {
                     window.calls.push({ cmd, args });
+                    if (cmd === 'transfer_action' && sessionStorage.getItem('runningTransfer')) {
+                        return { installed: true, present: true, running: true, deviceId: 'abcd'.repeat(16),
+                            config: { name: 'Desktop', dir: 'Downloads', enabled: true, trusted: {} } };
+                    }
                     if (cmd === 'get_config') return { settings, hotkeys };
                     if (cmd === 'list_groups') return [];
                     if (cmd === 'list_clips') return { items: [], total: 0, has_more: false };
@@ -60,6 +64,15 @@ async function main() {
             await page.getByRole("button", { name: "设置", exact: true }).click();
             await page.getByRole("menuitem", { name: "设置", exact: true }).click();
         };
+        // F5 rebuilds the webview without a second ready event from the live helper.
+        await page.evaluate(() => sessionStorage.setItem("runningTransfer", "1"));
+        await page.reload();
+        await openSettings();
+        await page.getByRole("tab", { name: "数据", exact: true }).click();
+        assert.equal(await page.getByRole("switch", { name: "局域网互传" }).getAttribute("aria-checked"), "true");
+        assert.ok(await page.getByRole("button", { name: "局域网互传" }).isVisible());
+        await page.evaluate(() => sessionStorage.removeItem("runningTransfer"));
+        await page.reload();
         await openSettings();
         const tabs = page.getByRole("tab");
         await tabs.first().waitFor();

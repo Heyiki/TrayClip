@@ -96,7 +96,7 @@ export interface ConfigPayload {
   hotkeys: HotkeySetting[];
 }
 
-export type TabKey = "clips" | "settings" | "about";
+export type TabKey = "clips" | "settings" | "about" | "transfer";
 
 export interface ConfirmState {
   message: string;

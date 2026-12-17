@@ -17,10 +17,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { HotkeyRecorder, DEFAULT_HOTKEYS } from "@/components/HotkeyRecorder";
 import { isWindows } from "@/lib/platform";
+import { TransferSettings } from "./TransferPanel";
+import type { Transfer } from "@/hooks/useTransfer";
 
 export type SettingsCategory = "general" | "clipboard" | "ai" | "data";
 
 interface SettingsPanelProps {
+  transfer?: Transfer;
   settings: AppSettings;
   hotkeys: HotkeySetting[];
   category: SettingsCategory;
@@ -41,6 +44,7 @@ const panelClass = "min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 
 const selectClass = "w-[min(164px,48%)] shrink-0 text-xs";
 
 export function SettingsPanel({
+                                transfer,
                                 settings,
                                 hotkeys,
                                 category,
@@ -252,6 +256,7 @@ export function SettingsPanel({
         </Tabs.Content>
 
         <Tabs.Content value="data" className={panelClass}>
+          {transfer && <TransferSettings transfer={transfer} />}
           <h3 className={headingClass}>{t.settingsBackupRestore}</h3>
           <div className={rowClass}>
             <span className={labelClass}>{t.backupData}</span>

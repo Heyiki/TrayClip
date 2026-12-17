@@ -7,6 +7,8 @@ fn main() {
         &std::fs::read_to_string(distribution).expect("Cannot read config/distribution.json")
     ).expect("Invalid config/distribution.json");
     println!("cargo:rustc-env=TRAYCLIP_GITHUB_REPOSITORY={repository}");
+    println!("cargo:rerun-if-env-changed=TRAYCLIP_TRANSFER_SHA256");
+    println!("cargo:rerun-if-env-changed=TRAYCLIP_TRANSFER_TAG");
     println!("cargo:rerun-if-env-changed=TRAYCLIP_OCR_MANIFEST");
     println!("cargo:rustc-env=TRAYCLIP_TARGET={}", std::env::var("TARGET").unwrap());
     let manifest = match std::env::var_os("TRAYCLIP_OCR_MANIFEST") {

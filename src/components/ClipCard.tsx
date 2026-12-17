@@ -1,7 +1,9 @@
 import { memo, useCallback, useMemo, useRef, useState } from "react";
-import { Braces, Copy, Expand, ExternalLink, FileText, Files, Image, Languages, ListFilter, Pin, PinOff, QrCode, ScanText, ShieldBan, TextSearch, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Braces, Copy, Expand, ExternalLink, FileText, Files, Image, Languages, ListFilter, Pin, PinOff, QrCode, ScanText, ShieldBan, TextSearch, Trash2 } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AppSettings, ClipGroup, ClipListItem, SourceApp } from "@/lib/types";
+import { useContext } from "react";
+import { TransferEntry } from "@/hooks/useTransfer";
 import { sameSourceApp } from "@/lib/capture-exclusions";
 import { useTranslation } from "@/lib/i18n";
 import { useImagePreview } from "@/hooks/useImagePreview";
@@ -93,6 +95,7 @@ export const ClipCard = memo(function ClipCard({
                                                  onExcludeApp,
                                                }: ClipCardProps) {
   const { t, locale } = useTranslation();
+  const transfer = useContext(TransferEntry);
   const typeLabel = t.contentType[clip.content_type] ?? clip.content_type.slice(0, 4).toUpperCase();
   const isFilePaths = clip.content_type === "file_paths";
   const imagePaths = useMemo(() => isFilePaths ? clip.file_paths.filter(isImagePath) : [], [isFilePaths, clip.file_paths]);
@@ -392,6 +395,10 @@ export const ClipCard = memo(function ClipCard({
             {json ? <Braces className="size-4" /> : <Copy className="size-4" />}
             {json ? t.jsonCopy : t.copy}
           </ContextMenuItem>
+          {transfer && <ContextMenuItem onSelect={() => transfer(clip)}>
+            <ArrowLeftRight className="size-4" />
+            {locale === "en" ? "Send to device" : "发送到设备"}
+          </ContextMenuItem>}
           {previewPaths.length === 1 && previewPaths[0].toLowerCase().endsWith(".png") ? (
               <ContextMenuItem onSelect={() => { qrRequested.current = true; }}>
                 <QrCode className="size-4" />{t.qrRecognize}

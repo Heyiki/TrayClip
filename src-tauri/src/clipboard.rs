@@ -248,7 +248,7 @@ fn ensure_image_dimensions(width: u32, height: u32) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn ensure_file_image_dimensions(file_path: &str) -> anyhow::Result<()> {
+pub(crate) fn ensure_file_image_dimensions(file_path: &str) -> anyhow::Result<()> {
     let (width, height) = image::ImageReader::open(file_path)
         .with_context(|| format!("failed to open image: {}", file_path))?
         .with_guessed_format()
@@ -347,7 +347,7 @@ fn truncate_to_1mb(text: &str) -> String {
     text[..end].to_string()
 }
 
-fn summarize_text(text: &str) -> String {
+pub(crate) fn summarize_text(text: &str) -> String {
     let trimmed = text.replace(['\r', '\n'], " ");
     let mut chars = trimmed.chars();
     let mut summary: String = chars.by_ref().take(120).collect();
@@ -373,7 +373,7 @@ fn summarize_file_paths(file_paths: &[String]) -> String {
     }
 }
 
-fn save_image(paths: &AppPaths, image: ImageData<'_>, digest: &str) -> anyhow::Result<PathBuf> {
+pub(crate) fn save_image(paths: &AppPaths, image: ImageData<'_>, digest: &str) -> anyhow::Result<PathBuf> {
     let output_path = paths.images_dir.join(format!("{}.png", digest));
     if output_path.exists() {
         return Ok(output_path);

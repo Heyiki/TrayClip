@@ -20,6 +20,8 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { useUpdater } from "@/hooks/useUpdater";
 import { UpdateDialog } from "@/components/UpdateDialog";
 import { Toast } from "@/components/ui/toast";
+import { TransferEntry, useTransfer } from "@/hooks/useTransfer";
+import { TransferPanel } from "@/components/TransferPanel";
 
 const APP_VERSION = import.meta.env.TAURI_ENV_VERSION ?? "0.0.0";
 
@@ -90,6 +92,12 @@ export default function App() {
   const [searchResetKey, setSearchResetKey] = useState(0);
   const previousQueryRef = useRef("");
   const [activeTab, setActiveTab] = useState<TabKey>("clips");
+  const transfer = useTransfer();
+  const openTransfer = useCallback<NonNullable<React.ContextType<typeof TransferEntry>>>((clip) => {
+    transfer.setClip(clip);
+    if (clip) transfer.setPaths([]);
+    setActiveTab("transfer");
+  }, [transfer.setClip, transfer.setPaths]);
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>("general");
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     return (localStorage.getItem("trayclip-theme") as "light" | "dark") || "light";
@@ -205,123 +213,128 @@ export default function App() {
   }, [data.setSelectedGroupId, data.setTypeFilter]);
 
   return (
-      <main className="flex h-screen flex-col overflow-hidden rounded-xl bg-background text-foreground">
-        <WindowBar
-            theme={theme}
-            onTabChange={setActiveTab}
-            onThemeToggle={() => setTheme((th) => (th === "light" ? "dark" : "light"))}
-            onLanguageToggle={() => setLocale(locale === "zh-CN" ? "en" : "zh-CN")}
-            onClose={() => void handleWindowClose()}
-            onCheckUpdate={() => void updater.check()}
-            updateAvailable={Boolean(updater.update)}
-            updateChecking={updater.checking}
-            onDragStart={() => { data.isDragging.current = true; }}
-            onDragEnd={() => { data.isDragging.current = false; }}
-        />
+      <TransferEntry.Provider value={transfer.id ? openTransfer : null}>
+        <main className="flex h-screen flex-col overflow-hidden rounded-xl bg-background text-foreground">
+          <WindowBar
+              theme={theme}
+              onTabChange={setActiveTab}
+              onThemeToggle={() => setTheme((th) => (th === "light" ? "dark" : "light"))}
+              onLanguageToggle={() => setLocale(locale === "zh-CN" ? "en" : "zh-CN")}
+              onClose={() => void handleWindowClose()}
+              onCheckUpdate={() => void updater.check()}
+              updateAvailable={Boolean(updater.update)}
+              updateChecking={updater.checking}
+              onDragStart={() => { data.isDragging.current = true; }}
+              onDragEnd={() => { data.isDragging.current = false; }}
+          />
 
-        <div className="flex min-h-0 flex-1 flex-col">
-          {!data.loaded ? null : activeTab === "clips" ? (
-              <>
-                {/* Search + Groups */}
-                <div className="flex-shrink-0 border-b border-border/50 bg-muted">
-                  {/* The count belongs to the current query, so it rides on the search row instead
+          <div className="flex min-h-0 flex-1 flex-col">
+            {!data.loaded ? null : activeTab === "clips" ? (
+                <>
+                  {/* Search + Groups */}
+                  <div className="flex-shrink-0 border-b border-border/50 bg-muted">
+                    {/* The count belongs to the current query, so it rides on the search row instead
                       of costing a row of its own in a 400x500 window. */}
-                  <div className="flex items-center gap-2 px-3 py-1.5">
-                    <div className="flex h-7 min-w-0 flex-1 items-center gap-1 rounded-lg border border-border/60 bg-card px-1.5 transition-colors focus-within:border-primary/30">
-                      <ClipTypeToken
-                          value={data.typeFilter}
-                          label={activeTypeLabel}
-                          onChange={data.setTypeFilter}
-                          onClosed={() => searchInputRef.current?.focus()}
-                      />
-                      <input
-                          ref={searchInputRef}
-                          data-clip-search
-                          value={search}
-                          onChange={(e) => setSearch(e.target.value)}
-                          placeholder={activeTypeLabel ? t.searchInType(activeTypeLabel) : t.searchPlaceholder}
-                          className="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/50"
-                      />
-                    </div>
-                    <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/50">
+                    <div className="flex items-center gap-2 px-3 py-1.5">
+                      <div className="flex h-7 min-w-0 flex-1 items-center gap-1 rounded-lg border border-border/60 bg-card px-1.5 transition-colors focus-within:border-primary/30">
+                        <ClipTypeToken
+                            value={data.typeFilter}
+                            label={activeTypeLabel}
+                            onChange={data.setTypeFilter}
+                            onClosed={() => searchInputRef.current?.focus()}
+                        />
+                        <input
+                            ref={searchInputRef}
+                            data-clip-search
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                            placeholder={activeTypeLabel ? t.searchInType(activeTypeLabel) : t.searchPlaceholder}
+                            className="h-full min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/50"
+                        />
+                      </div>
+                      <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/50">
                       {t.recordsCount(data.state.clips.total)}
                     </span>
+                    </div>
+
+                    <GroupBar
+                        groups={data.state.groups}
+                        selectedGroupId={data.selectedGroupId}
+                        onSelect={data.setSelectedGroupId}
+                        onCreate={(name) => void data.createGroup(name)}
+                        onRename={(id, name) => void data.renameGroup(id, name)}
+                        onDelete={removeGroup}
+                    />
                   </div>
 
-                  <GroupBar
+                  {/* Clip list */}
+                  <ClipList
+                      clips={data.state.clips.items}
+                      searchNavigationReady={search.trim() === data.loadedClipsKeyword}
+                      scrollResetKey={data.scrollResetKey + searchResetKey}
                       groups={data.state.groups}
-                      selectedGroupId={data.selectedGroupId}
-                      onSelect={data.setSelectedGroupId}
-                      onCreate={(name) => void data.createGroup(name)}
-                      onRename={(id, name) => void data.renameGroup(id, name)}
-                      onDelete={removeGroup}
+                      showGroupName={data.selectedGroupId === null}
+                      settings={data.state.settings}
+                      scrollRef={scrollRef}
+                      onRecopy={data.handleRecopy}
+                      onMergeCopy={data.handleMergeCopy}
+                      selectionResetKey={`${search}:${data.selectedGroupId}:${data.typeFilter}`}
+                      onPinToggle={data.handlePinToggle}
+                      onMoveGroup={data.handleMoveGroup}
+                      onDelete={handleDeleteClip}
+                      onExcludeApp={excludeApp}
+                      onLoadMore={data.loadMoreClips}
+                      filtered={filterActive}
+                      onClearFilters={clearFilters}
                   />
-                </div>
+                </>
+            ) : null}
 
-                {/* Clip list */}
-                <ClipList
-                    clips={data.state.clips.items}
-                    searchNavigationReady={search.trim() === data.loadedClipsKeyword}
-                    scrollResetKey={data.scrollResetKey + searchResetKey}
-                    groups={data.state.groups}
-                    showGroupName={data.selectedGroupId === null}
+            {data.loaded && activeTab === "settings" ? (
+                <SettingsPanel
+                    transfer={transfer}
+                    category={settingsCategory}
+                    onCategoryChange={setSettingsCategory}
+                    onBack={() => setActiveTab("clips")}
                     settings={data.state.settings}
-                    scrollRef={scrollRef}
-                    onRecopy={data.handleRecopy}
-                    onMergeCopy={data.handleMergeCopy}
-                    selectionResetKey={`${search}:${data.selectedGroupId}:${data.typeFilter}`}
-                    onPinToggle={data.handlePinToggle}
-                    onMoveGroup={data.handleMoveGroup}
-                    onDelete={handleDeleteClip}
-                    onExcludeApp={excludeApp}
-                    onLoadMore={data.loadMoreClips}
-                    filtered={filterActive}
-                    onClearFilters={clearFilters}
+                    hotkeys={data.state.hotkeys}
+                    onSettingsChange={data.saveSettings}
+                    onExclusionsChange={saveExclusions}
+                    onHotkeyChange={data.saveHotkey}
+                    onBackup={() => void data.handleBackup()}
+                    onRestore={() => handleRestore()}
+                    onClearHistory={() => handleClearHistory()}
                 />
-              </>
-          ) : null}
+            ) : null}
 
-          {data.loaded && activeTab === "settings" ? (
-              <SettingsPanel
-                  category={settingsCategory}
-                  onCategoryChange={setSettingsCategory}
-                  onBack={() => setActiveTab("clips")}
-                  settings={data.state.settings}
-                  hotkeys={data.state.hotkeys}
-                  onSettingsChange={data.saveSettings}
-                  onExclusionsChange={saveExclusions}
-                  onHotkeyChange={data.saveHotkey}
-                  onBackup={() => void data.handleBackup()}
-                  onRestore={() => handleRestore()}
-                  onClearHistory={() => handleClearHistory()}
+            {data.loaded && activeTab === "transfer" ? <TransferPanel transfer={transfer} back={() => setActiveTab("clips")} /> : null}
+            {data.loaded && activeTab === "about" ? <AboutPanel /> : null}
+          </div>
+
+          <UpdateDialog
+              update={updater.update}
+              checking={updater.checking}
+              open={updater.open}
+              onOpenChange={updater.setOpen}
+          />
+          <Toast message={updater.notice} onDismiss={updater.dismissNotice} />
+          <Toast message={transfer.notice} onDismiss={() => transfer.setNotice(null)} />
+          <Toast message={exclusionError} onDismiss={() => setExclusionError(null)} />
+          <Toast message={data.saveError ? t.settingsSaveFailed : null} onDismiss={data.dismissSaveError} />
+          {/* Confirm Dialog */}
+          {confirm ? (
+              <ConfirmDialog
+                  open
+                  message={confirm.message}
+                  confirmLabel={confirm.confirmLabel}
+                  cancelLabel={confirm.cancelLabel}
+                  variant={confirm.variant}
+                  onConfirm={() => void handleConfirm()}
+                  onCancel={() => void handleCancel()}
               />
           ) : null}
 
-          {data.loaded && activeTab === "about" ? <AboutPanel /> : null}
-        </div>
-
-        <UpdateDialog
-            update={updater.update}
-            checking={updater.checking}
-            open={updater.open}
-            onOpenChange={updater.setOpen}
-        />
-        <Toast message={updater.notice} onDismiss={updater.dismissNotice} />
-        <Toast message={exclusionError} onDismiss={() => setExclusionError(null)} />
-        <Toast message={data.saveError ? t.settingsSaveFailed : null} onDismiss={data.dismissSaveError} />
-        {/* Confirm Dialog */}
-        {confirm ? (
-            <ConfirmDialog
-                open
-                message={confirm.message}
-                confirmLabel={confirm.confirmLabel}
-                cancelLabel={confirm.cancelLabel}
-                variant={confirm.variant}
-                onConfirm={() => void handleConfirm()}
-                onCancel={() => void handleCancel()}
-            />
-        ) : null}
-
-      </main>
+        </main>
+      </TransferEntry.Provider>
   );
 }

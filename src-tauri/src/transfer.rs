@@ -1,0 +1,514 @@
+use crate::{
+    app_state::AppState,
+    clipboard, db, managed_images,
+    models::{ClipContentType, NewClipRecord},
+};
+use anyhow::{ensure, Context, Result};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs,
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    thread,
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
+
+const HASH: Option<&str> = option_env!("TRAYCLIP_TRANSFER_SHA256");
+const LIMIT: u64 = 16 * 1024 * 1024;
+#[derive(Default)]
+pub struct Service(Mutex<Option<RunningEngine>>);
+
+struct RunningEngine {
+    child: Child,
+    device_id: Option<String>,
+}
+#[derive(Serialize, Deserialize)]
+struct Config {
+    name: String,
+    dir: PathBuf,
+    trusted: HashMap<String, String>,
+    enabled: bool,
+}
+impl Config {
+    fn load(app: &AppHandle, root: &Path) -> Result<Self> {
+        let file = root.join("config.json");
+        if file.exists() {
+            return Ok(serde_json::from_slice(&fs::read(file)?)?);
+        }
+        Ok(Self {
+            name: std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .unwrap_or_else(|_| "TrayClip".into())
+                .chars()
+                .take(32)
+                .collect(),
+            dir: app
+                .path()
+                .download_dir()
+                .or_else(|_| app.path().home_dir())?
+                .join("TrayClip"),
+            trusted: HashMap::new(),
+            enabled: false,
+        })
+    }
+    fn save(&self, root: &Path) -> Result<()> {
+        let mut tmp = tempfile::NamedTempFile::new_in(root)?;
+        serde_json::to_writer(&mut tmp, self)?;
+        tmp.persist(root.join("config.json"))?;
+        Ok(())
+    }
+}
+fn verified(path: &Path, hash: &str) -> Result<bool> {
+    if !path.is_file() || path.metadata()?.len() > LIMIT {
+        return Ok(false);
+    }
+    Ok(format!("{:x}", Sha256::digest(fs::read(path)?)) == hash)
+}
+async fn install(exe: &Path, source: Option<PathBuf>, hash: &str) -> Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(exe.parent().unwrap())?;
+    if let Some(source) = source {
+        ensure!(
+            source.is_file() && source.metadata()?.len() <= LIMIT,
+            "Invalid package"
+        );
+        std::io::copy(&mut fs::File::open(source)?, &mut tmp)?;
+    } else {
+        let url = format!(
+            "https://github.com/{}/releases/download/{}/trayclip-transfer-{}.bin",
+            env!("TRAYCLIP_GITHUB_REPOSITORY"),
+            option_env!("TRAYCLIP_TRANSFER_TAG").context("No download configured")?,
+            env!("TRAYCLIP_TARGET")
+        );
+        let mut response = reqwest::Client::builder()
+            .timeout(Duration::from_secs(90))
+            .build()?
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?;
+        let mut size = 0;
+        while let Some(chunk) = response.chunk().await? {
+            size += chunk.len() as u64;
+            ensure!(size <= LIMIT, "Invalid package");
+            tmp.write_all(&chunk)?;
+        }
+    }
+    tmp.flush()?;
+    ensure!(verified(tmp.path(), hash)?, "SHA-256 mismatch");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700))?;
+    }
+    tmp.persist(exe)?;
+    Ok(())
+}
+fn import(app: &AppHandle, root: &Path, event: &Value, source: String) -> Result<()> {
+    let name = event["path"].as_str().context("Missing file")?;
+    ensure!(
+        Path::new(name).file_name() == Some(name.as_ref()),
+        "Invalid staging path"
+    );
+    let path = root.join(name);
+    let state = app.state::<AppState>();
+    let (content_type, plain_text, image_path, summary, content_hash) = if event["kind"] == "text" {
+        let value = fs::read_to_string(path)?;
+        let summary = clipboard::summarize_text(&value);
+        let kind = ClipContentType::PlainText;
+        let text = Some(value);
+        let hash = db::compute_hash(&kind, &text, &None, &[], &summary);
+        (kind, text, None, summary, hash)
+    } else {
+        clipboard::ensure_file_image_dimensions(path.to_str().context("Invalid image path")?)?;
+        let image = image::ImageReader::open(path)?
+            .with_guessed_format()?
+            .decode()?
+            .into_rgba8();
+        let (width, height) = image.dimensions();
+        let hash = format!("{:x}", Sha256::digest(image.as_raw()));
+        let saved = clipboard::save_image(
+            &state.paths,
+            arboard::ImageData {
+                width: width as usize,
+                height: height as usize,
+                bytes: image.into_raw().into(),
+            },
+            &hash,
+        )?;
+        (
+            ClipContentType::Image,
+            None,
+            Some(saved.to_string_lossy().into_owned()),
+            format!("图片 {width}x{height}"),
+            hash,
+        )
+    };
+    let conn = state.pool.get()?;
+    let cleanup = db::ingest_clip(
+        &conn,
+        &state.settings.read(),
+        NewClipRecord {
+            content_type,
+            plain_text,
+            image_path,
+            summary,
+            content_hash,
+            source_app: source,
+            source_identity: None,
+            is_truncated: false,
+            file_paths: vec![],
+            rich_text: None,
+        },
+    )?;
+    managed_images::remove_managed_images(&state, cleanup);
+    // The database commit, not the UI refresh, determines delivery.
+    let _ = app.emit("clips://updated", ());
+    Ok(())
+}
+fn send(child: &mut Child, msg: &impl Serialize) -> Result<()> {
+    let stdin = child.stdin.as_mut().context("Engine stopped")?;
+    serde_json::to_writer(&mut *stdin, msg)?;
+    writeln!(stdin)?;
+    Ok(())
+}
+fn stop(slot: &mut Option<RunningEngine>) {
+    if let Some(RunningEngine { mut child, .. }) = slot.take() {
+        drop(child.stdin.take());
+        for _ in 0..25 {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+#[derive(Default)]
+struct Receipts {
+    count: usize,
+    peer: String,
+    kind: String,
+}
+
+impl Receipts {
+    fn observe(&mut self, event: &Value) -> Option<Self> {
+        match event["type"].as_str()? {
+            "done" if event["sending"] == false => {
+                self.peer = event["peer"].as_str()?.to_owned();
+                self.kind = event["kind"].as_str()?.to_owned();
+                self.count += 1;
+                None
+            }
+            "idle" if self.count > 0 => Some(std::mem::take(self)),
+            _ => None,
+        }
+    }
+
+    fn notify(self, app: &AppHandle, trusted: &HashMap<String, String>) {
+        let Some(sender) = trusted.get(&self.peer) else {
+            return;
+        };
+        let en = app.state::<AppState>().settings.read().locale == "en";
+        let message = match (en, self.kind.as_str(), self.count) {
+            (true, "text", 1) => format!("Received text from {sender} · Saved to history"),
+            (true, "image", 1) => format!("Received an image from {sender} · Saved to history"),
+            (true, "file", 1) => format!("Received a file from {sender}"),
+            (true, _, n) => format!("Received {n} items from {sender}"),
+            (false, "text", 1) => format!("已收到 {sender} 的文本，已加入剪贴板历史"),
+            (false, "image", 1) => format!("已收到 {sender} 的图片，已加入剪贴板历史"),
+            (false, "file", n) => format!("已收到 {sender} 发来的 {n} 个文件"),
+            (false, _, n) => format!("已收到 {sender} 发来的 {n} 项内容"),
+        };
+        let focused = app
+            .get_webview_window("main")
+            .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
+        if !focused
+            && app
+                .notification()
+                .builder()
+                .title("TrayClip")
+                .body(&message)
+                .show()
+                .is_ok()
+        {
+            return;
+        }
+        let _ = app.emit_to(
+            "main",
+            "transfer://event",
+            json!({"type":"received","message":message}),
+        );
+    }
+}
+
+fn start(app: AppHandle, root: PathBuf, exe: &Path, config: &Config) -> Result<Child> {
+    let mut cmd = Command::new(exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
+        .current_dir(&root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let pid = child.id();
+    let reader = BufReader::new(child.stdout.take().unwrap());
+    let trusted = config.trusted.clone();
+    if let Err(error) = send(&mut child, config) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error);
+    }
+    thread::spawn(move || {
+        let service = app.state::<Service>();
+        let mut import_error = None;
+        let mut receipts = Receipts::default();
+        for line in reader.lines().map_while(Result::ok) {
+            let Ok(mut event) = serde_json::from_str::<Value>(&line) else {
+                break;
+            };
+            {
+                let mut slot = service.0.lock();
+                let Some(active) = slot.as_mut().filter(|c| c.child.id() == pid) else {
+                    break;
+                };
+                // A webview reload does not restart the helper or repeat its ready event.
+                if event["type"] == "ready" {
+                    active.device_id = event["id"].as_str().map(str::to_owned);
+                }
+            }
+            if event["type"] == "clip" {
+                let result = trusted
+                    .get(event["peer"].as_str().unwrap_or_default())
+                    .context("Unknown peer")
+                    .and_then(|source| import(&app, &root, &event, source.clone()));
+                import_error = result.as_ref().err().map(|e| e.to_string());
+                if let Some(active) = service.0.lock().as_mut().filter(|c| c.child.id() == pid) {
+                    let _ = send(&mut active.child, &json!({"op":"ack","ok":result.is_ok()}));
+                }
+            } else {
+                if let Some(batch) = receipts.observe(&event) {
+                    batch.notify(&app, &trusted);
+                }
+                if event["message"] == "Clipboard import failed" {
+                    if let Some(detail) = import_error.take() {
+                        event["message"] = Value::String(detail);
+                    }
+                }
+                let _ = app.emit_to("main", "transfer://event", event);
+            }
+        }
+        let mut slot = service.0.lock();
+        if slot.as_ref().is_some_and(|c| c.child.id() == pid) {
+            stop(&mut slot);
+            let _ = app.emit_to("main", "transfer://event", json!({"type":"stopped"}));
+        }
+    });
+    Ok(child)
+}
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum Action {
+    Init,
+    Install {
+        source: Option<PathBuf>,
+    },
+    Uninstall,
+    Enable {
+        enabled: bool,
+    },
+    Configure {
+        name: String,
+        dir: PathBuf,
+    },
+    Pair {
+        id: String,
+        name: Option<String>,
+    },
+    Send {
+        peer: String,
+        clip: Option<i64>,
+        paths: Vec<PathBuf>,
+    },
+    Cancel,
+}
+#[tauri::command]
+pub async fn transfer_action(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    action: Action,
+) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("Main window only".into());
+    }
+    run(app, action).await.map_err(|e| e.to_string())
+}
+async fn run(app: AppHandle, action: Action) -> Result<Value> {
+    let state = app.state::<AppState>();
+    let root = state.paths.db_path.parent().unwrap().join("transfer");
+    let exe = root.join(format!("trayclip-transfer{}", std::env::consts::EXE_SUFFIX));
+    let service = app.state::<Service>();
+    if let Action::Install { source } = &action {
+        ensure!(service.0.lock().is_none(), "Stop transfer first");
+        fs::create_dir_all(&root)?;
+        install(&exe, source.clone(), HASH.context("No compatible engine")?).await?;
+    }
+    let mut slot = service.0.lock();
+    match action {
+        Action::Send {
+            peer,
+            clip,
+            mut paths,
+        } => {
+            let mut image = false;
+            let mut text = None;
+            if let Some(id) = clip {
+                let conn = state.pool.get()?;
+                let item = db::get_clip_by_id(&conn, id)?;
+                paths.clear();
+                match item.content_type {
+                    ClipContentType::FilePaths => {
+                        paths = item.file_paths.into_iter().map(PathBuf::from).collect()
+                    }
+                    ClipContentType::Image => {
+                        image = true;
+                        paths.push(item.image_path.context("Missing image")?.into());
+                    }
+                    _ => text = Some(item.plain_text.context("Missing plain text")?),
+                }
+            }
+            send(
+                &mut slot.as_mut().context("Offline")?.child,
+                &json!({"op":"send","peer":peer,"paths":paths,"image":image,"text":text}),
+            )?;
+            return Ok(Value::Null);
+        }
+        Action::Cancel => {
+            send(
+                &mut slot.as_mut().context("Offline")?.child,
+                &json!({"op":"cancel"}),
+            )?;
+            return Ok(Value::Null);
+        }
+        _ => {}
+    }
+    let mut config = Config::load(&app, &root)?;
+    let mut installed = HASH.is_some() && verified(&exe, HASH.unwrap_or_default())?;
+    match action {
+        Action::Init => {}
+        Action::Uninstall => {
+            stop(&mut slot);
+            for path in [&exe, &root.join("identity"), &root.join("config.json")] {
+                if path.is_file() {
+                    fs::remove_file(path)?;
+                }
+            }
+            installed = false;
+            config = Config::load(&app, &root)?;
+        }
+        _ => {
+            ensure!(installed, "Install engine first");
+            match action {
+                Action::Install { .. } => config.enabled = false,
+                Action::Enable { enabled } => config.enabled = enabled,
+                Action::Configure { name, dir } => {
+                    ensure!(
+                        !name.trim().is_empty()
+                            && name.chars().count() <= 32
+                            && !name.chars().any(char::is_control)
+                            && dir.is_absolute(),
+                        "Invalid settings"
+                    );
+                    ensure!(
+                        !dir.starts_with(state.paths.db_path.parent().unwrap()),
+                        "Choose a folder outside TrayClip data"
+                    );
+                    config.name = name.trim().into();
+                    config.dir = dir;
+                }
+                Action::Pair { id, name } => {
+                    ensure!(
+                        id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+                        "Invalid ID"
+                    );
+                    if let Some(name) = name {
+                        ensure!(
+                            !name.trim().is_empty()
+                                && name.len() <= 128
+                                && !name.chars().any(char::is_control),
+                            "Invalid device name"
+                        );
+                        config.trusted.insert(id, name);
+                    } else {
+                        config.trusted.remove(&id);
+                    }
+                }
+                _ => unreachable!(),
+            }
+            config.save(&root)?;
+            stop(&mut slot);
+        }
+    }
+    if config.enabled && installed && slot.is_none() {
+        *slot = Some(RunningEngine {
+            child: start(app.clone(), root, &exe, &config)?,
+            device_id: None,
+        });
+    }
+    Ok(
+        json!({"installed":installed,"available":HASH.is_some(),"download":option_env!("TRAYCLIP_TRANSFER_TAG").is_some(),"config":config,"running":slot.is_some(),"present":exe.exists(),
+            "deviceId":slot.as_ref().and_then(|engine|engine.device_id.as_deref())}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notify_once_per_batch_only_for_successful_receives() {
+        let mut receipts = Receipts::default();
+        let idle = json!({"type":"idle"});
+        let file = json!({"type":"done","sending":false,"peer":"B","kind":"file"});
+        assert!(receipts
+            .observe(&json!({"type":"done","sending":true,"peer":"A","kind":"text"}))
+            .is_none());
+        assert!(receipts.observe(&idle).is_none());
+        assert!(receipts.observe(&file).is_none());
+        assert!(receipts.observe(&file).is_none());
+        assert!(receipts.observe(&json!({"type":"error"})).is_none());
+        let batch = receipts.observe(&idle).unwrap();
+        assert_eq!((batch.peer.as_str(), batch.count), ("B", 2));
+        assert!(receipts.observe(&idle).is_none());
+    }
+
+    #[test]
+    fn local_install_checks_digest_before_replacing_engine() {
+        let root = tempfile::tempdir().unwrap();
+        let exe = root.path().join("engine");
+        let asset = root.path().join("transfer.bin");
+        fs::write(&exe, b"old").unwrap();
+        fs::write(&asset, b"new").unwrap();
+        let hash = format!("{:x}", Sha256::digest(b"new"));
+        tauri::async_runtime::block_on(async {
+            assert!(install(&exe, Some(asset.clone()), "incorrect")
+                .await
+                .is_err());
+            assert_eq!(fs::read(&exe).unwrap(), b"old");
+            install(&exe, Some(asset), &hash).await.unwrap();
+        });
+        assert!(verified(&exe, &hash).unwrap());
+        fs::write(&exe, b"modified").unwrap();
+        assert!(!verified(&exe, &hash).unwrap());
+    }
+}
