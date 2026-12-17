@@ -93,6 +93,8 @@ pub struct AppSettings {
     pub quick_paste: i64,
     pub url_toast: bool,
     #[serde(default)]
+    pub intercept_win_v: bool,
+    #[serde(default)]
     pub llm_enabled: bool,
     #[serde(default)]
     pub llm_api_url: String,
@@ -117,6 +119,7 @@ impl Default for AppSettings {
             panel_position: "center".into(),
             quick_paste: 0,
             url_toast: false,
+            intercept_win_v: false,
             llm_enabled: false,
             llm_api_url: String::new(),
             llm_api_key: String::new(),

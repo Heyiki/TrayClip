@@ -41,6 +41,8 @@ pub struct AppState {
     pub pool: DbPool,
     pub paths: AppPaths,
     pub settings: RwLock<AppSettings>,
+    #[cfg(target_os = "windows")]
+    pub win_v: Mutex<Option<crate::win_v_hook::Hook>>,
     pub last_clip_signature: Mutex<Option<String>>,
     /// Held by backup for its whole run. Image cleanup paths take it too, so a retention
     /// pass cannot delete a file while an archive is reading it.

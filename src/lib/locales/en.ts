@@ -145,6 +145,7 @@ export const en: typeof zh = {
   copyAfterQuickPaste: "Quick paste",
   copyAfterHideWindow: "Hide window",
   urlToast: "URL toast",
+  interceptWinV: "Take over Win + V",
   openLink: "Open",
   backup: "Backup",
   restore: "Restore",

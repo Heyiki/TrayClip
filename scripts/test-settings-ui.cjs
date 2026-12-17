@@ -81,6 +81,13 @@ async function main() {
             }
         };
         await screenshot("general");
+        const winV = page.getByRole("switch", { name: "接管 Win + V", exact: true });
+        assert.equal(await winV.getAttribute("aria-checked"), "false");
+        await winV.click();
+        await page.locator('#settings-win-v[aria-checked="true"]').waitFor();
+        assert.equal(await page.evaluate(() => window.calls.some(c => c.cmd === "update_settings" && c.args.payload.intercept_win_v)), true);
+        await winV.click();
+        await page.locator('#settings-win-v[aria-checked="false"]').waitFor();
         await page.getByText("Ctrl+Shift+V", { exact: true }).click();
         await page.getByText("按下快捷键...", { exact: true }).waitFor();
         await page.keyboard.press("Control+Alt+k");

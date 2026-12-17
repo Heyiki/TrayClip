@@ -138,6 +138,9 @@ fn mark_schema_version(conn: &Connection) -> anyhow::Result<()> {
 }
 
 fn ensure_defaults(conn: &Connection) -> anyhow::Result<()> {
+    if conn.prepare("SELECT intercept_win_v FROM app_settings LIMIT 0").is_err() {
+        conn.execute("ALTER TABLE app_settings ADD COLUMN intercept_win_v INTEGER NOT NULL DEFAULT 0", [])?;
+    }
     if conn.prepare("SELECT excluded_apps FROM app_settings LIMIT 0").is_err() {
         conn.execute("ALTER TABLE app_settings ADD COLUMN excluded_apps TEXT NOT NULL DEFAULT '[]'", [])?;
     }
@@ -250,7 +253,7 @@ fn normalize_quick_paste(value: i64) -> i64 {
 
 pub fn load_settings(conn: &Connection) -> anyhow::Result<AppSettings> {
     let result = conn.query_row(
-        "SELECT retention_limit, launch_on_startup, pause_capture, locale, accessibility_prompted, close_behavior, panel_position, quick_paste, url_toast, llm_config, excluded_apps FROM app_settings WHERE id = 1",
+        "SELECT retention_limit, launch_on_startup, pause_capture, locale, accessibility_prompted, close_behavior, panel_position, quick_paste, url_toast, llm_config, excluded_apps, intercept_win_v FROM app_settings WHERE id = 1",
         [],
         |row| {
             let llm_json: String = row.get(9)?;
@@ -260,6 +263,7 @@ pub fn load_settings(conn: &Connection) -> anyhow::Result<AppSettings> {
                 launch_on_startup: row.get::<_, i64>(1)? == 1,
                 pause_capture: row.get::<_, i64>(2)? == 1,
                 excluded_apps: parse_json_column(row, 10)?,
+                intercept_win_v: row.get::<_, bool>(11)?,
                 locale: row.get(3)?,
                 accessibility_prompted: row.get::<_, i64>(4)? == 1,
                 close_behavior: row.get(5)?,
@@ -291,8 +295,8 @@ pub fn save_settings(conn: &Connection, settings: &AppSettings) -> anyhow::Resul
     let retention_limit = clamp_retention_limit(settings.retention_limit);
     let llm_json = serde_json::to_string(&llm_config)?;
     conn.execute(
-        "UPDATE app_settings SET retention_limit = ?1, launch_on_startup = ?2, pause_capture = ?3, locale = ?4, accessibility_prompted = ?5, close_behavior = ?6, panel_position = ?7, quick_paste = ?8, url_toast = ?9, llm_config = ?10, excluded_apps = ?11 WHERE id = 1",
-        params![retention_limit, settings.launch_on_startup as i64, settings.pause_capture as i64, settings.locale, settings.accessibility_prompted as i64, settings.close_behavior, settings.panel_position, quick_paste, settings.url_toast as i64, llm_json, excluded_apps],
+        "UPDATE app_settings SET retention_limit = ?1, launch_on_startup = ?2, pause_capture = ?3, locale = ?4, accessibility_prompted = ?5, close_behavior = ?6, panel_position = ?7, quick_paste = ?8, url_toast = ?9, llm_config = ?10, excluded_apps = ?11, intercept_win_v = ?12 WHERE id = 1",
+        params![retention_limit, settings.launch_on_startup as i64, settings.pause_capture as i64, settings.locale, settings.accessibility_prompted as i64, settings.close_behavior, settings.panel_position, quick_paste, settings.url_toast as i64, llm_json, excluded_apps, settings.intercept_win_v],
     )?;
     let removed_images = cleanup_overflow(conn, retention_limit)?;
     Ok((load_settings(conn)?, removed_images))
@@ -806,6 +810,19 @@ mod tests {
     }
 
     #[test]
+    fn win_v_defaults_off_on_upgrade_and_persists_on_restart() {
+        let conn = setup_app_conn();
+        conn.execute("ALTER TABLE app_settings DROP COLUMN intercept_win_v", []).unwrap();
+        initialize_database(&conn).unwrap();
+        let mut settings = load_settings(&conn).unwrap();
+        assert!(!settings.intercept_win_v);
+        settings.intercept_win_v = true;
+        save_settings(&conn, &settings).unwrap();
+        initialize_database(&conn).unwrap();
+        assert!(load_settings(&conn).unwrap().intercept_win_v);
+    }
+
+    #[test]
     fn old_database_migrates_capture_exclusions_without_deleting_history() {
         let conn = setup_app_conn();
         insert_clip(&conn, 1, None, "2024-01-01T00:00:00Z");
@@ -826,6 +843,7 @@ mod tests {
                 launch_on_startup INTEGER NOT NULL,
                 pause_capture INTEGER NOT NULL,
                 excluded_apps TEXT NOT NULL DEFAULT '[]',
+                intercept_win_v INTEGER NOT NULL DEFAULT 0,
                 locale TEXT NOT NULL,
                 accessibility_prompted INTEGER NOT NULL,
                 close_behavior TEXT NOT NULL DEFAULT 'hide',

@@ -216,10 +216,23 @@ pub fn update_settings(app: AppHandle, state: State<'_, AppState>, payload: AppS
     let mut current = state.settings.write();
     let mut payload = payload;
     payload.excluded_apps = current.excluded_apps.clone();
-    let (next_settings, removed_images) = {
-        let conn = state.pool.get().map_err(runtime_error)?;
-        db::save_settings(&conn, &payload).map_err(runtime_error)?
+    #[cfg(target_os = "windows")]
+    let new_hook = if payload.intercept_win_v && !current.intercept_win_v {
+        Some(crate::win_v_hook::Hook::start(app.clone()).map_err(runtime_error)?)
+    } else {
+        None
     };
+    let (next_settings, removed_images) = {
+        let mut conn = state.pool.get().map_err(runtime_error)?;
+        let tx = conn.transaction().map_err(runtime_error)?;
+        let result = db::save_settings(&tx, &payload).map_err(runtime_error)?;
+        tx.commit().map_err(runtime_error)?;
+        result
+    };
+    #[cfg(target_os = "windows")]
+    if current.intercept_win_v != next_settings.intercept_win_v {
+        *state.win_v.lock() = new_hook;
+    }
     remove_managed_images(&state, removed_images);
     // Sync launch_on_startup to OS autostart
     {
@@ -287,6 +300,17 @@ pub fn hide_window(app: AppHandle, state: State<'_, AppState>, paste_after: Opti
             std::thread::sleep(std::time::Duration::from_millis(150));
             unsafe { SetForegroundWindow(hwnd as *mut _) };
             std::thread::sleep(std::time::Duration::from_millis(50));
+            // Never turn Ctrl+V into Win+Ctrl+V or paste into a newly focused window.
+            for _ in 0..50 {
+                if !crate::win_v_hook::win_down() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if crate::win_v_hook::win_down()
+                || unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } as usize != hwnd {
+                return;
+            }
             let _ = simulate_paste();
         });
     }
@@ -295,6 +319,8 @@ pub fn hide_window(app: AppHandle, state: State<'_, AppState>, paste_after: Opti
 
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
+    #[cfg(target_os = "windows")]
+    app.state::<AppState>().win_v.lock().take();
     let _ = app.global_shortcut().unregister_all();
     app.exit(0);
 
@@ -306,7 +332,7 @@ pub fn quit_app(app: AppHandle) {
 }
 
 #[cfg(target_os = "windows")]
-fn make_key_input(vk: u16, flags: u32) -> INPUT {
+pub(crate) fn make_key_input(vk: u16, flags: u32) -> INPUT {
     let mut input: INPUT = unsafe { std::mem::zeroed() };
     input.r#type = INPUT_KEYBOARD;
     input.Anonymous.ki.wVk = vk;

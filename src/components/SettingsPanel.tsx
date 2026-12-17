@@ -165,6 +165,13 @@ export function SettingsPanel({
               </Button>
             </div>
           </div>
+          {isWindows && (
+              <div className={rowClass}>
+                <label className={labelClass} htmlFor="settings-win-v">{t.interceptWinV}</label>
+                <Switch id="settings-win-v" checked={settings.intercept_win_v}
+                        onCheckedChange={checked => onSettingsChange({ intercept_win_v: checked })} />
+              </div>
+          )}
         </Tabs.Content>
 
         <Tabs.Content value="clipboard" className={panelClass}>

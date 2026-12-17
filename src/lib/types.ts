@@ -54,6 +54,7 @@ export interface AppSettings {
   panel_position: "center" | "follow_mouse";
   quick_paste: QuickPasteBehavior;
   url_toast: boolean;
+  intercept_win_v: boolean;
   llm_enabled: boolean;
   llm_api_url: string;
   llm_api_key: string;

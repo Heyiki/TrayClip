@@ -14,6 +14,8 @@ mod placement;
 mod qr;
 mod source_app;
 mod url_toast;
+#[cfg(target_os = "windows")]
+mod win_v_hook;
 
 #[cfg(test)]
 #[path = "../distribution_config.rs"]
@@ -307,6 +309,8 @@ fn build_state(app: &tauri::AppHandle) -> anyhow::Result<AppState> {
         pool,
         paths,
         settings: RwLock::new(settings),
+        #[cfg(target_os = "windows")]
+        win_v: Mutex::new(None),
         last_clip_signature: Mutex::new(None),
         image_cleanup_lock: Mutex::new(()),
         #[cfg(target_os = "windows")]
@@ -466,6 +470,28 @@ fn main() {
                 db::migrate_quick_panel_hotkey_to_main_window(&conn)?;
             }
             app.manage(state);
+            #[cfg(target_os = "windows")]
+            {
+                let state = app.state::<AppState>();
+                let mut settings = state.settings.write();
+                if settings.intercept_win_v {
+                    match win_v_hook::Hook::start(app.handle().clone()) {
+                        Ok(hook) => *state.win_v.lock() = Some(hook),
+                        Err(error) => {
+                            use tauri_plugin_dialog::DialogExt;
+                            eprintln!("[Win+V] {error}");
+                            settings.intercept_win_v = false;
+                            state.pool.get()?.execute("UPDATE app_settings SET intercept_win_v = 0 WHERE id = 1", [])?;
+                            let message = if settings.locale == "en" {
+                                "TrayClip couldn't take over Win + V. The setting has been turned off."
+                            } else {
+                                "TrayClip 无法接管 Win + V，已关闭该设置。"
+                            };
+                            app.dialog().message(message).show(|_| {});
+                        }
+                    }
+                }
+            }
             app.manage(TrayState {
                 tray: Mutex::new(None),
             });

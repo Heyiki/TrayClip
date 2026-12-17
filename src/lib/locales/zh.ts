@@ -152,6 +152,7 @@ export const zh = {
   copyAfterQuickPaste: "快捷粘贴",
   copyAfterHideWindow: "隐藏窗口",
   urlToast: "链接提示",
+  interceptWinV: "接管 Win + V",
   openLink: "打开",
   backup: "备份",
   restore: "还原",

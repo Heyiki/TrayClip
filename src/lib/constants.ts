@@ -16,6 +16,7 @@ export const FALLBACK_BOOTSTRAP: BootstrapPayload = {
         panel_position: "center",
         quick_paste: 0,
         url_toast: false,
+        intercept_win_v: false,
         llm_enabled: false,
         llm_api_url: "",
         llm_api_key: "",
