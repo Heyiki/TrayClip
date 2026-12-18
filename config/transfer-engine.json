@@ -1,5 +1,22 @@
 {
   "version": "0.1.0",
   "release_tag": "transfer-v0.1.0",
-  "assets": {}
+  "assets": {
+    "aarch64-apple-darwin": {
+      "size": 619344,
+      "sha256": "57b5233697dc5e253ea5e2089c332d2025cb81666ad22ebbb012b6eea3a5e377"
+    },
+    "x86_64-apple-darwin": {
+      "size": 705136,
+      "sha256": "bdc559bc31ac50f7ab2478d5b2056601005291dc25cf4a8b728e697443f932ed"
+    },
+    "x86_64-pc-windows-msvc": {
+      "size": 680448,
+      "sha256": "0900a3c8b24eee8d1ee00f49c7bf0ba7ae9c1ae8e2c67df4f85b3ead3eb49baa"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "size": 761352,
+      "sha256": "8757756f8f945c0e4c9bdf7b5e0757ec44e755ec2bd92665bb6748efefabc201"
+    }
+  }
 }
