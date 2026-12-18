@@ -28,6 +28,7 @@ pub struct Service(Mutex<Option<RunningEngine>>);
 struct RunningEngine {
     child: Child,
     device_id: Option<String>,
+    pairing: Option<Value>,
 }
 #[derive(Serialize, Deserialize)]
 struct Config {
@@ -263,7 +264,7 @@ fn start(app: AppHandle, root: PathBuf, exe: &Path, config: &Config) -> Result<C
         .spawn()?;
     let pid = child.id();
     let reader = BufReader::new(child.stdout.take().unwrap());
-    let trusted = config.trusted.clone();
+    let mut trusted = config.trusted.clone();
     if let Err(error) = send(&mut child, config) {
         let _ = child.kill();
         let _ = child.wait();
@@ -282,10 +283,56 @@ fn start(app: AppHandle, root: PathBuf, exe: &Path, config: &Config) -> Result<C
                 let Some(active) = slot.as_mut().filter(|c| c.child.id() == pid) else {
                     break;
                 };
+                if event["type"] == "store" {
+                    let stored = (|| -> Result<()> {
+                        let id = event["id"].as_str().context("Missing peer")?;
+                        let name = event["name"].as_str().context("Missing name")?;
+                        let mut config = Config::load(&app, &root)?;
+                        config.trusted.insert(id.into(), name.into());
+                        config.save(&root)?;
+                        trusted = config.trusted;
+                        Ok(())
+                    })();
+                    let _ = send(&mut active.child, &json!({"op":"ack","ok":stored.is_ok()}));
+                    continue;
+                }
+                if event["type"] == "error"
+                    && active.pairing.is_some()
+                    && !event["message"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .starts_with("pair_")
+                {
+                    event["message"] = json!("pair_disconnected");
+                }
+                if event["type"] == "pairing" {
+                    active.pairing = Some(event.clone());
+                } else if event["type"] == "idle" {
+                    active.pairing = None;
+                }
                 // A webview reload does not restart the helper or repeat its ready event.
                 if event["type"] == "ready" {
                     active.device_id = event["id"].as_str().map(str::to_owned);
                 }
+            }
+            if event["type"] == "pairing"
+                && event["incoming"] == true
+                && !app.get_webview_window("main").is_some_and(|w| {
+                    w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false)
+                })
+            {
+                let en = app.state::<AppState>().settings.read().locale == "en";
+                let body = if en {
+                    "Pairing request. Open TrayClip within 60 seconds to verify the code."
+                } else {
+                    "收到配对请求，请在 60 秒内打开 TrayClip 核对配对码。"
+                };
+                let _ = app
+                    .notification()
+                    .builder()
+                    .title("TrayClip")
+                    .body(body)
+                    .show();
             }
             if event["type"] == "clip" {
                 let result = trusted
@@ -333,7 +380,13 @@ pub enum Action {
     },
     Pair {
         id: String,
-        name: Option<String>,
+    },
+    Respond {
+        token: String,
+        accept: bool,
+    },
+    Forget {
+        id: String,
     },
     Send {
         peer: String,
@@ -365,6 +418,28 @@ async fn run(app: AppHandle, action: Action) -> Result<Value> {
     }
     let mut slot = service.0.lock();
     match action {
+        Action::Pair { id } => {
+            send(
+                &mut slot.as_mut().context("Offline")?.child,
+                &json!({"op":"pair","peer":id}),
+            )?;
+            return Ok(Value::Null);
+        }
+        Action::Respond { token, accept } => {
+            let active = slot.as_mut().context("Offline")?;
+            ensure!(
+                active
+                    .pairing
+                    .as_ref()
+                    .is_some_and(|p| p["incoming"] == true && p["token"] == token),
+                "pair_timeout"
+            );
+            send(
+                &mut active.child,
+                &json!({"op":"respond","token":token,"accept":accept}),
+            )?;
+            return Ok(Value::Null);
+        }
         Action::Send {
             peer,
             clip,
@@ -436,22 +511,8 @@ async fn run(app: AppHandle, action: Action) -> Result<Value> {
                     config.name = name.trim().into();
                     config.dir = dir;
                 }
-                Action::Pair { id, name } => {
-                    ensure!(
-                        id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
-                        "Invalid ID"
-                    );
-                    if let Some(name) = name {
-                        ensure!(
-                            !name.trim().is_empty()
-                                && name.len() <= 128
-                                && !name.chars().any(char::is_control),
-                            "Invalid device name"
-                        );
-                        config.trusted.insert(id, name);
-                    } else {
-                        config.trusted.remove(&id);
-                    }
+                Action::Forget { id } => {
+                    config.trusted.remove(&id);
                 }
                 _ => unreachable!(),
             }
@@ -463,10 +524,14 @@ async fn run(app: AppHandle, action: Action) -> Result<Value> {
         *slot = Some(RunningEngine {
             child: start(app.clone(), root, &exe, &config)?,
             device_id: None,
+            pairing: None,
         });
     }
     Ok(
         json!({"installed":installed,"available":HASH.is_some(),"download":option_env!("TRAYCLIP_TRANSFER_TAG").is_some(),"config":config,"running":slot.is_some(),"present":exe.exists(),
+            "installedBytes":exe.metadata().map(|m|m.len()).unwrap_or_default(),
+            "downloadBytes":option_env!("TRAYCLIP_TRANSFER_BYTES").and_then(|s|s.parse::<u64>().ok()),
+            "pairing":slot.as_ref().and_then(|engine|engine.pairing.as_ref()),
             "deviceId":slot.as_ref().and_then(|engine|engine.device_id.as_deref())}),
     )
 }

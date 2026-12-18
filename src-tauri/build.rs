@@ -8,6 +8,7 @@ fn main() {
     ).expect("Invalid config/distribution.json");
     println!("cargo:rustc-env=TRAYCLIP_GITHUB_REPOSITORY={repository}");
     println!("cargo:rerun-if-env-changed=TRAYCLIP_TRANSFER_SHA256");
+    println!("cargo:rerun-if-env-changed=TRAYCLIP_TRANSFER_BYTES");
     println!("cargo:rerun-if-env-changed=TRAYCLIP_TRANSFER_TAG");
     println!("cargo:rerun-if-env-changed=TRAYCLIP_OCR_MANIFEST");
     println!("cargo:rustc-env=TRAYCLIP_TARGET={}", std::env::var("TARGET").unwrap());

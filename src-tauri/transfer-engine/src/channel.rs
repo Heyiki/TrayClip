@@ -44,6 +44,7 @@ pub struct Channel {
     state: TransportState,
     buf: Vec<u8>,
     pub peer: String,
+    pub token: String,
 }
 impl Channel {
     pub fn connect(mut socket: TcpStream, private: &[u8], sender: bool) -> Result<Self> {
@@ -69,7 +70,9 @@ impl Channel {
             }
         }
         let peer = fingerprint(handshake.get_remote_static().unwrap());
+        let token = fingerprint(handshake.get_handshake_hash());
         Ok(Self {
+            token,
             socket,
             state: handshake.into_transport_mode()?,
             buf,

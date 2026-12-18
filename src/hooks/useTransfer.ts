@@ -1,10 +1,13 @@
-import { createContext, useCallback, useEffect, useState } from 'react';
+import { createContext, useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { ClipListItem } from '@/lib/types';
+import { useTranslation } from '@/lib/i18n';
 
-export const TransferEntry = createContext<((clip?: ClipListItem) => void) | null>(null);
+export const TransferEntry = createContext<Transfer | null>(null);
+interface Pairing { type: 'pairing'; incoming: boolean; token: string; name: string; id: string }
 interface Status {
+    installedBytes: number; downloadBytes: number | null;
+    pairing: Pairing | null;
     deviceId: string | null;
     installed: boolean; present: boolean; available: boolean; download: boolean; running: boolean;
     config: { name: string; dir: string; trusted: Record<string, string> };
@@ -13,21 +16,35 @@ interface Item {
     type: 'progress' | 'done'; name: string; peer: string; sending: boolean;
     size: number; done: number; kind: 'file' | 'text' | 'image';
 }
-type Event = Item | { type: 'ready'; id: string } | { type: 'peer'; id: string; name: string }
+type Event = Item | Pairing | { type: 'paired'; id: string; name: string } | { type: 'ready'; id: string } | { type: 'peer'; id: string; name: string }
     | { type: 'idle' | 'stopped' } | { type: 'error' | 'received'; message: string };
 interface Peer { id: string; name: string; seen: number }
 
 export function useTransfer() {
+    const { locale } = useTranslation();
+    const quick = useRef<{ name: string; sent: boolean } | null>(null);
+    const [sending, setSending] = useState(false);
+    const [feedback, setFeedback] = useState<{ kind: 'paired' | 'sent' | 'failed' | 'received'; text: string }>();
+    useEffect(() => {
+        if (!feedback) return;
+        const timer = window.setTimeout(() => setFeedback(undefined), 4000);
+        return () => window.clearTimeout(timer);
+    }, [feedback]);
+    const finishQuick = useCallback((ok: boolean) => {
+        if (!quick.current) return;
+        setFeedback({ kind: ok && quick.current.sent ? 'sent' : 'failed', text: quick.current.name });
+        quick.current = null;
+        setSending(false);
+    }, []);
     const [status, setStatus] = useState<Status>();
     const [id, setId] = useState('');
     const [peers, setPeers] = useState<Peer[]>([]);
     const [current, setCurrent] = useState<Item>();
     const [recent, setRecent] = useState<Item[]>([]);
-    const clearSent = () => setRecent(items => items.filter(item => !item.sending));
+    const clearRecent = (sending: boolean) => setRecent(items => items.filter(item => item.sending !== sending));
+    const [pairing, setPairing] = useState<Pairing | null>(null);
     const [error, setError] = useState('');
-    const [notice, setNotice] = useState<string | null>(null);
     const [pending, setPending] = useState(false);
-    const [clip, setClip] = useState<ClipListItem>();
     const [paths, setPaths] = useState<string[]>([]);
     const act = useCallback(async (op: string, fields = {}) => {
         setError('');
@@ -36,44 +53,65 @@ export function useTransfer() {
             const result = await invoke<Status | null>('transfer_action', { action: { op, ...fields } });
             if (result) {
                 setStatus(result);
+                setPairing(result.pairing ?? null);
                 if (result.running && result.deviceId) setId(result.deviceId);
-                if (!result.running) { setId(''); setPeers([]); setCurrent(undefined); setClip(undefined); setPaths([]); }
+                if (!result.running) { setId(''); setPeers([]); setCurrent(undefined); finishQuick(false); setPaths([]); }
                 if (!result.installed) setRecent([]);
             }
-        } catch (e) { setError(String(e)); }
+        } catch (e) { setError(String(e)); if (op === 'send') finishQuick(false); }
         finally { setPending(false); }
-    }, []);
+    }, [finishQuick]);
+    const busy = sending || pending || !!current || !!pairing;
+    const trusted = status?.config.trusted ?? {};
+    const devices = Object.entries(trusted).map(([id, name]) => ({ id, name, online: peers.some(p => p.id === id) }))
+        .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+    const nearby = peers.filter(peer => !trusted[peer.id]);
+    const sendClip = (peer: string, clip: number) => {
+        if (busy || quick.current || !devices.some(d => d.id === peer && d.online)) return;
+        quick.current = { name: trusted[peer], sent: false };
+        setSending(true);
+        setFeedback(undefined);
+        void act('send', { peer, clip, paths: [] });
+    };
     useEffect(() => {
         let disposed = false;
-        let timer: number | undefined;
         const subscription = listen<Event>('transfer://event', ({ payload: e }) => {
             if (disposed) return;
             switch (e.type) {
-                case 'received':
-                    setNotice(e.message);
-                    window.clearTimeout(timer);
-                    timer = window.setTimeout(() => setNotice(null), 4000);
+                case 'pairing': setError(''); setPairing(e); break;
+                case 'paired':
+                    setStatus(old => old && ({ ...old, config: { ...old.config, trusted: { ...old.config.trusted, [e.id]: e.name } } }));
+                    setFeedback({ kind: 'paired', text: e.name });
                     break;
+                case 'received': setFeedback({ kind: 'received', text: e.message }); break;
                 case 'ready': setId(e.id); setPeers([]); break;
                 case 'peer': setPeers(old => [...old.filter(p => p.id !== e.id), { ...e, seen: Date.now() }].sort((a,b) => a.id.localeCompare(b.id))); break;
                 case 'progress': setError(''); setCurrent(e); break;
                 case 'done':
                     setRecent(old => [e, ...old.slice(0, 9)]);
-                    if (e.sending) { setClip(undefined); setPaths([]); }
+                    if (e.sending && quick.current) quick.current.sent = true;
+                    else if (e.sending) setPaths([]);
                     break;
-                case 'idle': setCurrent(undefined); break;
-                case 'error': setError(e.message); break;
-                case 'stopped': setId(''); setCurrent(undefined); setPeers([]); setError('stopped'); break;
+                case 'idle': finishQuick(true); setPairing(null); setCurrent(undefined); break;
+                case 'error': finishQuick(false); setError(e.message); break;
+                case 'stopped': finishQuick(false); setId(''); setPairing(null); setCurrent(undefined); setPeers([]); setError('stopped'); break;
             }
         });
         void subscription.then(() => { if (!disposed) void act('init'); }).catch(e => setError(String(e)));
-        return () => { disposed = true; window.clearTimeout(timer); void subscription.then(fn => fn()); };
-    }, [act]);
+        return () => { disposed = true; void subscription.then(fn => fn()); };
+    }, [act, finishQuick]);
     useEffect(() => {
         if (!id) return;
         const timer = window.setInterval(() => setPeers(old => old.filter(p => Date.now() - p.seen < 8000)), 2000);
         return () => window.clearInterval(timer);
     }, [id]);
-    return { status, id, peers, recent, clearSent, current, error, pending, act, clip, setClip, paths, setPaths, notice, setNotice };
+    const en = locale === 'en';
+    const name = feedback?.text;
+    const notice = feedback?.kind === 'paired' ? (en ? `Paired with ${name}` : `已与 ${name} 配对`)
+        : feedback?.kind === 'sent' ? (en ? `Sent to ${name}` : `已发送到 ${name}`)
+            : feedback?.kind === 'failed' ? (en ? `Could not send to ${name}. Check Transfer for details.` : `发送到 ${name} 失败，请在互传页查看详情`)
+                : name ?? null;
+    return { status, id, devices, nearby, recent, clearRecent, pairing, current, error, pending, busy, act, sendClip, paths, setPaths,
+        notice, dismissNotice: () => setFeedback(undefined) };
 }
 export type Transfer = ReturnType<typeof useTransfer>;

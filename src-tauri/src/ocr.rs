@@ -40,6 +40,7 @@ pub struct Progress {
 
 #[derive(Serialize)]
 pub struct OcrStatus {
+    installed_bytes: u64,
     engine_available: bool,
     engine_ready: bool,
     models_ready: bool,
@@ -184,13 +185,47 @@ fn download_file(
     })
 }
 
+fn component_size(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return 0 };
+    if meta.is_file() { return meta.len(); }
+    if !meta.is_dir() { return 0; }
+    std::fs::read_dir(path).into_iter().flatten().flatten()
+        .map(|entry| component_size(&entry.path())).sum()
+}
+
+fn components(root: &Path) -> [PathBuf; 2] {
+    [root.join("engines"), root.join("rapidocr-1.3.24")]
+}
+
+fn remove_components(root: &Path) -> anyhow::Result<()> {
+    let _job = OCR_JOB.try_lock().context("Another OCR request is running")?;
+    anyhow::ensure!(std::fs::symlink_metadata(root)?.is_dir(), "Invalid OCR directory");
+    for path in components(root) {
+        if path.try_exists()? {
+            anyhow::ensure!(std::fs::symlink_metadata(&path)?.is_dir(), "Invalid OCR component directory");
+            std::fs::remove_dir_all(path)?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn uninstall_ocr(window: tauri::WebviewWindow, state: State<'_, AppState>) -> Result<(), String> {
+    if window.label() != "main" { return Err("Main window only".into()); }
+    let root = ocr_root(&state);
+    tauri::async_runtime::spawn_blocking(move || remove_components(&root))
+        .await.map_err(|error| error.to_string())?.map_err(|error| error.to_string())
+}
+
 fn status(root: &Path) -> OcrStatus {
+    let installed_bytes = components(root).iter().map(|path| component_size(path)).sum();
     let dir = root.join("rapidocr-1.3.24");
     let missing_models: Vec<_> = MODELS.iter().filter(|model| !engine::file_matches(&dir.join(model.name), model.size, model.sha256)).collect();
     let missing = missing_models.len();
     let missing_bytes = missing_models.iter().map(|model| model.size).sum();
     match engine::manifest() {
         Ok(manifest) => OcrStatus {
+            installed_bytes,
             engine_available: true, engine_ready: engine::installed(&manifest.directory(root), &manifest),
             models_ready: missing == 0, engine_bytes: Some(manifest.archive_size),
             missing_models: missing, missing_model_bytes: missing_bytes, engine_version: Some(manifest.version.clone()),
@@ -198,6 +233,7 @@ fn status(root: &Path) -> OcrStatus {
             engine_url: Some(manifest.url),
         },
         Err(_) => OcrStatus {
+            installed_bytes,
             engine_available: false, engine_ready: false, models_ready: missing == 0,
             engine_bytes: None, missing_models: missing, missing_model_bytes: missing_bytes, engine_version: None, engine_asset: None,
             engine_url: None,
@@ -291,6 +327,24 @@ pub async fn recognize_clip_image(
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn uninstall_only_removes_ocr_components_and_respects_running_jobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for path in components(root) {
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("component"), b"test").unwrap();
+        }
+        std::fs::write(root.join("other"), b"keep").unwrap();
+        let guard = OCR_JOB.lock();
+        assert!(remove_components(root).is_err());
+        drop(guard);
+        assert_eq!(status(root).installed_bytes, 8);
+        remove_components(root).unwrap();
+        assert_eq!(status(root).installed_bytes, 0);
+        assert!(root.join("other").exists());
+    }
 
     #[test]
     fn cancellation_interrupts_stalled_headers_and_body_without_changing_files() {

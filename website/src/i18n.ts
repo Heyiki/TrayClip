@@ -46,7 +46,7 @@ export const messages = {
         faqItems: [
             ["需要注册账号吗？", "不需要。安装后即可使用剪贴板历史、搜索、分组与置顶等本地功能。"],
             ["剪贴板内容会上传吗？", "剪贴板历史默认保存在本机，不做云端同步。OCR 在本机识别，图片不上传。使用在线翻译或 AI 功能时，相关文本会发送至对应服务；AI 服务使用你配置的接口。"],
-            ["OCR 需要联网吗？下载失败怎么办？", "首次使用需要下载独立的 OCR 引擎和模型，不增加主安装包中的推理运行库；准备完成后可离线识别。如果自动下载引擎失败，可在 OCR 弹窗点击“浏览器下载”，下载当前应用版本与设备平台对应的引擎 ZIP，再选择“导入引擎包”。浏览器下载仍访问 GitHub，不是镜像渠道；导入后仍需下载缺失的模型。"],
+            ["OCR 需要联网吗？下载失败怎么办？", "在“设置 → 插件”中安装离线 OCR。引擎和模型独立下载，不增加主安装包中的推理运行库；准备完成后可离线识别。如果自动下载引擎失败，可在 OCR 弹窗点击“浏览器下载”，下载当前应用版本与设备平台对应的引擎 ZIP，再选择“导入引擎包”。浏览器下载仍访问 GitHub，不是镜像渠道；导入后仍需下载缺失的模型。"],
             ["支持哪些系统？", "项目支持 Windows、macOS 和 Linux。可下载的系统与处理器架构以 GitHub 当前公开发行包为准；快捷粘贴仅适用于 Windows。"],
             ["macOS 提示无法验证开发者，如何安装？", "打开 DMG 后，将 TrayClip.app 拖入 Applications（应用程序）。当前安装包使用临时签名，尚未经过 Apple Developer ID 签名和公证，首次打开可能被拦截。请先确认安装包来自 Heyiki/TrayClip 官方 GitHub Releases，再尝试打开，并到“系统设置 > 隐私与安全性”选择“仍要打开”。也可在终端逐行执行以下命令（假定应用已安装到 /Applications；其他位置请修改路径）：",
                 'xattr -r -d com.apple.quarantine "/Applications/TrayClip.app"\nopen "/Applications/TrayClip.app"',
@@ -107,7 +107,7 @@ export const messages = {
         faqItems: [
             ["Do I need an account?", "No. Install TrayClip and start using local clipboard history, search, groups and pins."],
             ["Does my clipboard get uploaded?", "Clipboard history is stored on your device, without cloud sync. OCR runs locally without uploading images. Online translation and AI features send the relevant text to the service you use. AI requests use your configured endpoint."],
-            ["Does OCR need internet access? What if the download fails?", "First use requires downloading a separate OCR engine and models, keeping inference libraries out of the main installer. Once ready, recognition works offline. If the engine download fails, choose Download in browser in the OCR dialog to get the engine ZIP pinned to your app version and platform, then choose Import engine. Browser downloads still use GitHub, not a mirror. Missing models must still be downloaded after importing the engine."],
+            ["Does OCR need internet access? What if the download fails?", "Install Offline OCR under Settings → Plugins. The engine and models download separately, keeping inference libraries out of the main installer. Once ready, recognition works offline. If the engine download fails, choose Download in browser in the OCR dialog to get the engine ZIP pinned to your app version and platform, then choose Import engine. Browser downloads still use GitHub, not a mirror. Missing models must still be downloaded after importing the engine."],
             ["Which platforms are supported?", "TrayClip supports Windows, macOS and Linux. Available installers and architectures depend on the current public GitHub release. Quick paste is Windows-only."],
             ["How do I install on macOS if the developer cannot be verified?", "Open the DMG and drag TrayClip.app into Applications. Current builds are ad-hoc signed, without Apple Developer ID signing or notarization, so macOS may block the first launch. Verify that the installer came from the official Heyiki/TrayClip GitHub Releases, try opening it, then choose Open Anyway in System Settings > Privacy & Security. Alternatively, run these commands one at a time in Terminal (assuming the app is in /Applications; adjust the path if needed):",
                 'xattr -r -d com.apple.quarantine "/Applications/TrayClip.app"\nopen "/Applications/TrayClip.app"',

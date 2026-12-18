@@ -65,12 +65,44 @@ with tempfile.TemporaryDirectory(dir=root / 'target') as d, ExitStack() as child
     assert reason == 'peer_unpaired', reason
     assert receiver.wait('error')['message'] == 'Unpaired device'
     sender.wait('idle')
-    receiver.close()
-    receiver = Device(b, sender.id)
+    receiver.wait('idle')
     sender.close()
-    sender = Device(a, receiver.id)
+    sender = Device(a)
     sender.discover(receiver)
     receiver.discover(sender)
+    sender.write(op='pair', peer=receiver.id)
+    canceled = receiver.wait('pairing')
+    sender.wait('pairing')
+    sender.write(op='cancel')
+    sender.wait('error')
+    sender.wait('idle')
+    receiver.write(op='respond', token=canceled['token'], accept=True)
+    receiver.wait('error')
+    receiver.wait('idle')
+    receiver.write(op='send', peer=sender.id, paths=[], text='未配对', image=False)
+    assert receiver.wait('error')['message'] == 'Unpaired device'
+    for accept in [False, True]:
+        sender.write(op='pair', peer=receiver.id)
+        request = receiver.wait('pairing')
+        outgoing = sender.wait('pairing')
+        assert request['incoming'] and not outgoing['incoming']
+        assert request['token'] == outgoing['token']
+        if accept:
+            receiver.write(op='respond', token=old_token, accept=False)
+        receiver.write(op='respond', token=request['token'], accept=accept)
+        if not accept:
+            old_token = request['token']
+            assert sender.wait('error')['message'] == 'pair_rejected'
+        else:
+            for device, other in [(receiver, sender), (sender, receiver)]:
+                assert device.wait('store')['id'] == other.id
+                device.write(op='ack', ok=True)
+                assert device.wait('paired')['id'] == other.id
+        sender.wait('idle')
+        receiver.wait('idle')
+        if not accept:
+            sender.write(op='send', peer=receiver.id, paths=[], text='拒绝', image=False)
+            assert sender.wait('error')['message'] == 'Unpaired device'
     sender.write(op='send', peer=receiver.id, paths=[], text='49.118.138.30', image=False)
     receiver.wait('clip')
     receiver.write(op='ack', ok=False)

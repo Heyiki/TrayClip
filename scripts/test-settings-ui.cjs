@@ -13,7 +13,7 @@ async function main() {
         page.setDefaultTimeout(10_000);
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
-        await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "Win32" }));
+        await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: sessionStorage.getItem("testPlatform") || "Win32" }));
         const base = process.env.TEST_URL || "http://127.0.0.1:1421";
         await page.route(`${base}/`, async route => {
             const response = await route.fetch();
@@ -22,17 +22,28 @@ async function main() {
                 import { mockIPC, mockWindows } from '/node_modules/@tauri-apps/api/mocks.js';
                 import { FALLBACK_BOOTSTRAP } from '/src/lib/constants.ts';
                 window.calls = [];
+                window.transferEvent = async payload => (await import('/node_modules/@tauri-apps/api/event.js')).emit('transfer://event', payload);
                 let settings = { ...FALLBACK_BOOTSTRAP.settings, excluded_apps: [] };
                 let hotkeys = FALLBACK_BOOTSTRAP.hotkeys;
+                let ocrReady = false;
                 mockWindows('main');
                 mockIPC(async (cmd, args) => {
                     window.calls.push({ cmd, args });
+                    if (cmd === 'get_ocr_status') return { engine_available: true, engine_ready: ocrReady,
+                        models_ready: ocrReady, installed_bytes: ocrReady ? 40000000 : 0, engine_version: '0.1.0',
+                        engine_bytes: 16000000, missing_models: 3, missing_model_bytes: 16000000 };
+                    if (cmd === 'install_ocr' || cmd === 'uninstall_ocr') { ocrReady = cmd === 'install_ocr'; return null; }
                     if (cmd === 'transfer_action' && sessionStorage.getItem('runningTransfer')) {
+                        if (args.action.op !== 'init') return null;
                         return { installed: true, present: true, running: true, deviceId: 'abcd'.repeat(16),
-                            config: { name: 'Desktop', dir: 'Downloads', enabled: true, trusted: {} } };
+                            config: { name: 'Desktop', dir: 'Downloads', enabled: true, trusted: { '1111': 'Offline PC' } } };
                     }
                     if (cmd === 'get_config') return { settings, hotkeys };
                     if (cmd === 'list_groups') return [];
+                    if (cmd === 'list_clips' && sessionStorage.getItem('runningTransfer')) return { items: [{
+                        id: 1, content_type: 'image', image_path: 'test.png', file_paths: [], preview: '', summary: 'Image',
+                        created_at: new Date().toISOString(), updated_at: new Date().toISOString()
+                    }], total: 1, has_more: false };
                     if (cmd === 'list_clips') return { items: [], total: 0, has_more: false };
                     if (cmd === 'plugin:app|version') return '0.3.4';
                     if (cmd === 'update_settings') {
@@ -49,6 +60,7 @@ async function main() {
                         settings = { ...settings, excluded_apps: args.apps }; return settings;
                     }
                     if (cmd === 'update_hotkey_setting') {
+                        if (window.failHotkey) throw new Error('Unavailable');
                         const next = { action_key: args.actionKey, hotkey_value: args.hotkeyValue };
                         hotkeys = [next]; return next;
                     }
@@ -67,16 +79,94 @@ async function main() {
         // F5 rebuilds the webview without a second ready event from the live helper.
         await page.evaluate(() => sessionStorage.setItem("runningTransfer", "1"));
         await page.reload();
+        const checkMenu = async ready => {
+            await page.locator("[data-clip-card]").first().click({ button: "right" });
+            await page.getByRole("menuitem", { name: "扫码识别" }).waitFor();
+            assert.equal(await page.getByRole("menuitem", { name: "识别文字", exact: true }).count(), Number(ready));
+            await page.keyboard.press("Escape");
+        };
+        await checkMenu(false);
         await openSettings();
         await page.getByRole("tab", { name: "数据", exact: true }).click();
+        assert.equal(await page.getByRole("switch", { name: "局域网互传" }).count(), 0);
+        await page.getByRole("tab", { name: "插件", exact: true }).click();
+        await page.getByRole("button", { name: "安装插件" }).click();
+        await page.getByRole("button", { name: "下载并安装" }).click();
+        await page.getByText(/模型已就绪/).waitFor();
+        assert.equal(await page.evaluate(() => window.calls.some(c => c.cmd === 'recognize_clip_image')), false);
+        await page.getByRole('button', { name: '返回', exact: true }).click();
+        await checkMenu(true);
+        await openSettings();
+        await page.getByRole('button', { name: '卸载插件' }).first().click();
+        await page.getByRole('button', { name: '确认卸载' }).click();
+        await page.getByRole("button", { name: "安装插件" }).waitFor();
+        await page.getByRole('button', { name: '返回', exact: true }).click();
+        await checkMenu(false);
+        await openSettings();
         assert.equal(await page.getByRole("switch", { name: "局域网互传" }).getAttribute("aria-checked"), "true");
         assert.ok(await page.getByRole("button", { name: "局域网互传" }).isVisible());
-        await page.evaluate(() => sessionStorage.removeItem("runningTransfer"));
+        await page.evaluate(() => window.transferEvent({ type: 'pairing', incoming: true, token: '12345678', name: 'Laptop' }));
+        await page.getByText('1234 5678').waitFor();
+        await page.getByRole('button', { name: '配对码一致，接受' }).click();
+        assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.cmd === 'transfer_action').at(-1).args.action),
+            { op: 'respond', token: '12345678', accept: true });
+        await page.evaluate(async () => {
+            await window.transferEvent({ type: 'paired', id: 'abcd', name: 'Laptop' });
+            await window.transferEvent({ type: 'idle' });
+            await window.transferEvent({ type: 'peer', id: '0000', name: 'Nearby PC' });
+            await window.transferEvent({ type: 'peer', id: 'abcd', name: 'Laptop' });
+            for (const sending of [true, false]) await window.transferEvent({ type: 'done', sending, kind: 'file', name: sending ? 'sent.txt' : 'received.txt' });
+        });
+        await page.getByText('已与 Laptop 配对').waitFor();
+        await page.getByRole('button', { name: '局域网互传' }).click();
+        const deviceRows = await page.locator('section').filter({ hasText: '附近设备' }).innerText();
+        assert.match(deviceRows, /已配对设备[\s\S]*Laptop[\s\S]*Offline PC[\s\S]*附近设备[\s\S]*Nearby PC/);
+        await page.getByText('清空接收记录').click();
+        assert.equal(await page.getByText(/received\.txt/).count(), 0);
+        assert.equal(await page.getByText(/sent\.txt/).count(), 1);
+        await page.getByText('清空发送记录').click();
+        await page.getByRole('button', { name: '返回', exact: true }).click();
+        await page.locator('[data-clip-card]').first().click({ button: 'right' });
+        await page.getByRole('menuitem', { name: '发送到设备' }).hover();
+        const targets = page.locator('[data-slot="context-menu-sub-content"]');
+        await targets.waitFor();
+        assert.equal(await targets.getByRole('menuitem').count(), 2);
+        assert.ok(await targets.getByRole('menuitem', { name: /Offline PC/ }).isDisabled());
+        await targets.getByRole('menuitem', { name: /Laptop/ }).click();
+        assert.deepEqual(await page.evaluate(() => window.calls.filter(c => c.cmd === 'transfer_action').at(-1).args.action),
+            { op: 'send', peer: 'abcd', clip: 1, paths: [] });
+        assert.ok(await page.locator('[data-clip-card]').first().isVisible());
+        await page.evaluate(async () => {
+            await window.transferEvent({ type: 'done', peer: 'abcd', sending: true, kind: 'image' });
+            await window.transferEvent({ type: 'idle' });
+        });
+        await page.getByText('已发送到 Laptop').waitFor();
+        await page.locator('[data-clip-card]').first().click({ button: 'right' });
+        await page.getByRole('menuitem', { name: '发送到设备' }).hover();
+        await targets.getByRole('menuitem', { name: /Laptop/ }).click();
+        await page.evaluate(() => window.transferEvent({ type: 'error', message: 'Offline' }));
+        await page.getByText(/发送到 Laptop 失败/).waitFor();
+        await page.locator('[data-clip-card]').first().click({ button: 'right' });
+        await page.getByRole('menuitem', { name: '发送到设备' }).hover();
+        await targets.getByRole('menuitem', { name: /Laptop/ }).click();
+        assert.equal(await page.evaluate(() => window.calls.filter(c => c.cmd === 'transfer_action' && c.args.action.op === 'send').length), 3);
+        await page.evaluate(() => { sessionStorage.removeItem("runningTransfer"); sessionStorage.setItem('testPlatform', 'MacIntel'); });
+        await page.reload();
+        await openSettings();
+        await page.getByText('⌃P', { exact: true }).click();
+        await page.getByText("按下快捷键...", { exact: true }).waitFor();
+        await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'π', code: 'KeyP', altKey: true, metaKey: true })));
+        await page.getByText('⌥⌘P', { exact: true }).click();
+        assert.equal(await page.evaluate(() => window.calls.find(c => c.cmd === 'update_hotkey_setting').args.hotkeyValue), 'Alt+Super+P');
+        await page.evaluate(() => { window.failHotkey = true; sessionStorage.removeItem('testPlatform'); });
+        await page.keyboard.press('Control+k');
+        await page.getByText(/快捷键无法注册/).waitFor();
+        assert.ok(await page.getByText('⌥⌘P', { exact: true }).isVisible());
         await page.reload();
         await openSettings();
         const tabs = page.getByRole("tab");
         await tabs.first().waitFor();
-        assert.equal(await tabs.count(), 4, "Settings must be split into four categories");
+        assert.equal(await tabs.count(), 5);
         const general = page.getByRole("tab", { name: "常规", exact: true });
         const clipboard = page.getByRole("tab", { name: "剪贴板", exact: true });
         const ai = page.getByRole("tab", { name: "AI", exact: true });
@@ -216,7 +306,7 @@ async function main() {
         assert.equal(await panel().evaluate(element => element.scrollTop), 0, "Returning to a category should start at its heading");
         await page.setViewportSize({ width: 320, height: 400 });
         await page.getByRole("button", { name: "切换语言", exact: true }).click();
-        for (const name of ["General", "Clipboard", "AI", "Data"]) {
+        for (const name of ["General", "Clipboard", "AI", "Plugins", "Data"]) {
             await page.getByRole("tab", { name, exact: true }).click();
             assert.equal(await panel().count(), 1);
             assert.ok(await panel().evaluate(element => element.scrollWidth <= element.clientWidth), `${name} must fit at 320px`);

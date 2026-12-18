@@ -73,7 +73,7 @@ export function WindowBar({
                         className="h-7 w-7 text-muted-foreground hover:text-foreground"
                         aria-label={transferLabel}
                         title={transferLabel}
-                        onClick={() => transfer()}
+                        onClick={() => onTabChange("transfer")}
                     >
                         <ArrowLeftRight className="h-3.5 w-3.5" />
                     </Button>

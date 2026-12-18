@@ -9,7 +9,7 @@ export function useSettings() {
         hotkeys: FALLBACK_BOOTSTRAP.hotkeys,
     }));
     const settingsRef = useRef(config.settings);
-    const [saveError, setSaveError] = useState(false);
+    const [saveError, setSaveError] = useState<false | true | "hotkey">(false);
     const pending = useRef<Promise<unknown>>(Promise.resolve());
 
     // Build each patch against the last confirmed response, not an older rendered form.
@@ -58,7 +58,7 @@ export function useSettings() {
                 setSaveError(false);
             });
         } catch {
-            setSaveError(true);
+            setSaveError("hotkey");
         }
     }, [enqueue]);
 

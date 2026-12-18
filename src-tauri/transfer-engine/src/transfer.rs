@@ -144,10 +144,10 @@ fn save(file: NamedTempFile, dir: &Path, name: &str) -> Result<String> {
     }
     anyhow::bail!("Too many duplicate files")
 }
-pub fn receive(link: &mut Channel, dir: &Path, ack: Receiver<bool>) -> Result<()> {
+pub fn receive(link: &mut Channel, dir: &Path, ack: Receiver<bool>, first: &[u8]) -> Result<()> {
     let mut buf = vec![0; 65535];
     for i in 0..=256 {
-        let data = link.read(&mut buf)?;
+        let data = if i == 0 { first } else { link.read(&mut buf)? };
         if data == b"end" {
             return Ok(());
         }
@@ -228,7 +228,9 @@ mod tests {
         fs::write(&path, vec![37; 1_000_000]).unwrap();
         fs::write(&empty, []).unwrap();
         let sender = thread::spawn(move || send(&mut tx, vec![path, empty], None, false).unwrap());
-        receive(&mut rx, dir.path(), mpsc::channel().1).unwrap();
+        let mut buf = [0; 2048];
+        let first = rx.read(&mut buf).unwrap();
+        receive(&mut rx, dir.path(), mpsc::channel().1, first).unwrap();
         sender.join().unwrap();
         assert_eq!(
             fs::read(dir.path().join("(1) 测试.bin")).unwrap(),
@@ -246,7 +248,9 @@ mod tests {
             expect_ok(&mut tx).unwrap();
             tx.send(b"partial").unwrap();
         });
-        assert!(receive(&mut rx, dir.path(), mpsc::channel().1).is_err());
+        let mut buf = [0; 2048];
+        let first = rx.read(&mut buf).unwrap();
+        assert!(receive(&mut rx, dir.path(), mpsc::channel().1, first).is_err());
         sender.join().unwrap();
         assert_eq!(dir.path().read_dir().unwrap().count(), 0);
     }

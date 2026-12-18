@@ -18,12 +18,15 @@ import { Button } from "@/components/ui/button";
 import { HotkeyRecorder, DEFAULT_HOTKEYS } from "@/components/HotkeyRecorder";
 import { isWindows } from "@/lib/platform";
 import { TransferSettings } from "./TransferPanel";
+import { OcrSettings } from "./OcrSettings";
+import type { useOcrPlugin } from "@/hooks/useOcrPlugin";
 import type { Transfer } from "@/hooks/useTransfer";
 
-export type SettingsCategory = "general" | "clipboard" | "ai" | "data";
+export type SettingsCategory = "general" | "clipboard" | "ai" | "plugins" | "data";
 
 interface SettingsPanelProps {
   transfer?: Transfer;
+  ocr: ReturnType<typeof useOcrPlugin>;
   settings: AppSettings;
   hotkeys: HotkeySetting[];
   category: SettingsCategory;
@@ -45,6 +48,7 @@ const selectClass = "w-[min(164px,48%)] shrink-0 text-xs";
 
 export function SettingsPanel({
                                 transfer,
+                                ocr,
                                 settings,
                                 hotkeys,
                                 category,
@@ -100,15 +104,16 @@ export function SettingsPanel({
           </Button>
           <h2 className="text-sm font-semibold">{t.settings}</h2>
         </div>
-        <Tabs.List aria-label={t.settingsCategories} className="mx-4 grid shrink-0 grid-cols-4 border-b border-border/60">
+        <Tabs.List aria-label={t.settingsCategories} className="mx-4 flex shrink-0 justify-between border-b border-border/60">
           {([
             ["general", t.settingsGeneral],
             ["clipboard", t.settingsClipboard],
             ["ai", "AI"],
+            ["plugins", t.settingsPlugins],
             ["data", t.settingsData],
           ] as const).map(([value, label]) => (
               <Tabs.Trigger key={value} value={value}
-                            className="h-9 min-w-0 border-b-2 border-transparent px-1 text-xs text-muted-foreground outline-none hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.06] data-[state=active]:border-primary data-[state=active]:font-medium data-[state=active]:text-primary">
+                            className="h-9 grow border-b-2 border-transparent px-1 text-xs text-muted-foreground outline-none hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.06] data-[state=active]:border-primary data-[state=active]:font-medium data-[state=active]:text-primary">
                 {label}
               </Tabs.Trigger>
           ))}
@@ -255,8 +260,12 @@ export function SettingsPanel({
           </div>
         </Tabs.Content>
 
-        <Tabs.Content value="data" className={panelClass}>
+        <Tabs.Content value="plugins" className={panelClass}>
+          <OcrSettings ocr={ocr} />
           {transfer && <TransferSettings transfer={transfer} />}
+        </Tabs.Content>
+
+        <Tabs.Content value="data" className={panelClass}>
           <h3 className={headingClass}>{t.settingsBackupRestore}</h3>
           <div className={rowClass}>
             <span className={labelClass}>{t.backupData}</span>

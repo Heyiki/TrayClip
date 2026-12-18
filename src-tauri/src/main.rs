@@ -420,34 +420,36 @@ fn setup_tray(app: &tauri::App) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn parse_hotkey(value: &str) -> anyhow::Result<tauri_plugin_global_shortcut::Shortcut> {
+    // Older recordings used the DOM name Meta for Command / Windows.
+    Ok(value.replace("Meta+", "Super+").parse()?)
+}
+
+#[test]
+fn recorded_command_is_not_control() {
+    assert_eq!(parse_hotkey("Meta+P").unwrap(), parse_hotkey("Cmd+P").unwrap());
+    assert_ne!(parse_hotkey("Meta+P").unwrap(), parse_hotkey("Ctrl+P").unwrap());
+    assert!(parse_hotkey("Alt+π").is_err());
+}
+
+fn register_hotkey(handle: &tauri::AppHandle, value: &str) -> anyhow::Result<()> {
+    let shortcut = parse_hotkey(value)?;
+    handle.global_shortcut().on_shortcut(shortcut, |app, _, event| {
+        if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+            show_main_window(app);
+        }
+    })?;
+    Ok(())
+}
+
 pub fn register_global_shortcuts(handle: &tauri::AppHandle) -> anyhow::Result<()> {
     let state = handle.state::<AppState>();
-    let hotkeys = {
-        let conn = state.pool.get();
-        match conn {
-            Ok(conn) => db::list_hotkeys(&conn).unwrap_or_default(),
-            Err(_) => Vec::new(),
+    let conn = state.pool.get()?;
+    for hotkey in db::list_hotkeys(&conn)? {
+        if hotkey.action_key == "open_main_window" {
+            register_hotkey(handle, &hotkey.hotkey_value)?;
         }
-    };
-
-    for hotkey in &hotkeys {
-        if hotkey.action_key != "open_main_window" {
-            continue;
-        }
-        let Ok(shortcut) = hotkey.hotkey_value.parse::<tauri_plugin_global_shortcut::Shortcut>() else {
-            continue;
-        };
-        let h = handle.clone();
-        let _ = handle.global_shortcut().on_shortcut(
-            shortcut,
-            move |_app, _shortcut, event| {
-                if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                    show_main_window(&h);
-                }
-            },
-        );
     }
-
     Ok(())
 }
 
@@ -572,6 +574,7 @@ fn main() {
             commands::recopy_image,
             commands::allow_image_preview,
             ocr::get_ocr_status,
+            ocr::uninstall_ocr,
             ocr::install_ocr,
             ocr::cancel_ocr_install,
             ocr::recognize_clip_image,

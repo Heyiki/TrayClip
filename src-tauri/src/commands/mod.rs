@@ -250,12 +250,21 @@ pub fn update_settings(app: AppHandle, state: State<'_, AppState>, payload: AppS
 }
 
 #[tauri::command]
-pub fn update_hotkey_setting(state: State<'_, AppState>, action_key: String, hotkey_value: String) -> Result<HotkeySetting, String> {
+pub fn update_hotkey_setting(handle: AppHandle, state: State<'_, AppState>, action_key: String, hotkey_value: String) -> Result<HotkeySetting, String> {
     if action_key != "open_main_window" {
         return Err("unsupported hotkey action".into());
     }
     let conn = state.pool.get().map_err(runtime_error)?;
-    db::save_hotkey(&conn, &action_key, &hotkey_value).map_err(runtime_error)
+    let result = (|| -> anyhow::Result<_> {
+        handle.global_shortcut().unregister_all()?;
+        crate::register_hotkey(&handle, &hotkey_value)?;
+        Ok(db::save_hotkey(&conn, &action_key, &hotkey_value)?)
+    })();
+    drop(conn);
+    if result.is_err() {
+        reload_global_shortcuts(handle)?;
+    }
+    result.map_err(runtime_error)
 }
 
 #[tauri::command]
@@ -266,7 +275,7 @@ pub fn unregister_all_shortcuts(handle: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn reload_global_shortcuts(handle: AppHandle) -> Result<(), String> {
     // Unregister all existing shortcuts
-    let _ = handle.global_shortcut().unregister_all();
+    handle.global_shortcut().unregister_all().map_err(runtime_error)?;
     // Re-register from DB
     crate::register_global_shortcuts(&handle).map_err(|e| e.to_string())
 }

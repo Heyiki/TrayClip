@@ -1,4 +1,5 @@
 mod channel;
+mod pair;
 mod transfer;
 use anyhow::{ensure, Result};
 use channel::Channel;
@@ -30,6 +31,13 @@ struct Beacon {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Command {
+    Pair {
+        peer: String,
+    },
+    Respond {
+        token: String,
+        accept: bool,
+    },
     Send {
         peer: String,
         paths: Vec<PathBuf>,
@@ -43,10 +51,12 @@ enum Command {
     Stop,
 }
 struct Active {
+    answers: mpsc::Sender<(String, bool)>,
     socket: TcpStream,
     ack: mpsc::Sender<bool>,
 }
 struct Engine {
+    trusted: Mutex<HashMap<String, String>>,
     key: Vec<u8>,
     config: Config,
     peers: Mutex<HashMap<String, (SocketAddr, Instant)>>,
@@ -135,7 +145,9 @@ impl Engine {
         let mut active = self.active.lock().unwrap();
         ensure!(active.is_none(), "Busy");
         let (ack, rx) = mpsc::channel();
+        let (answers, replies) = mpsc::channel();
         *active = Some(Active {
+            answers,
             socket: socket.try_clone()?,
             ack,
         });
@@ -143,7 +155,10 @@ impl Engine {
         thread::spawn(move || {
             let result = (|| -> Result<()> {
                 let mut link = Channel::connect(socket, &engine.key, cmd.is_some())?;
-                if let Some(Command::Send {
+                if let Some(Command::Pair { peer }) = cmd {
+                    ensure!(peer == link.peer, "Device identity changed");
+                    engine.request(&mut link, rx)
+                } else if let Some(Command::Send {
                     peer,
                     paths,
                     text,
@@ -153,14 +168,16 @@ impl Engine {
                     ensure!(peer == link.peer, "Device identity changed");
                     transfer::send(&mut link, paths, text, image)
                 } else {
-                    if !engine.config.trusted.contains_key(&link.peer) {
-                        // Consume only the first encrypted header before rejecting it.
-                        // Closing with unread data can reset TCP and discard the reply.
-                        link.read(&mut [0; 2048])?;
+                    let mut buf = [0; 2048];
+                    let first = link.read(&mut buf)?;
+                    if let Some(name) = first.strip_prefix(b"pair:") {
+                        return engine.respond(&mut link, name, replies, rx);
+                    }
+                    if !engine.trusted.lock().unwrap().contains_key(&link.peer) {
                         link.send(b"unpaired")?;
                         anyhow::bail!("Unpaired device");
                     }
-                    transfer::receive(&mut link, &engine.config.dir, rx)
+                    transfer::receive(&mut link, &engine.config.dir, rx, first)
                 }
             })();
             let mut active = engine.active.lock().unwrap();
@@ -173,10 +190,17 @@ impl Engine {
         Ok(())
     }
     fn send(self: &Arc<Self>, cmd: Command) -> Result<()> {
-        let Command::Send { ref peer, .. } = cmd else {
-            unreachable!()
+        let peer = match &cmd {
+            Command::Pair { peer } => peer,
+            Command::Send { peer, .. } => {
+                ensure!(
+                    self.trusted.lock().unwrap().contains_key(peer),
+                    "Unpaired device"
+                );
+                peer
+            }
+            _ => unreachable!(),
         };
-        ensure!(self.config.trusted.contains_key(peer), "Unpaired device");
         let (addr, time) = self
             .peers
             .lock()
@@ -196,13 +220,14 @@ fn local_network(addr: SocketAddr) -> bool {
 }
 fn main() -> Result<()> {
     let mut lines = io::stdin().lock().lines();
-    let config: Config = serde_json::from_str(
+    let mut config: Config = serde_json::from_str(
         &lines
             .next()
             .ok_or_else(|| anyhow::anyhow!("Missing config"))??,
     )?;
     let (key, id) = channel::identity()?;
     let engine = Arc::new(Engine {
+        trusted: Mutex::new(std::mem::take(&mut config.trusted)),
         key,
         config,
         peers: Mutex::default(),
@@ -234,6 +259,11 @@ fn main() -> Result<()> {
     for line in lines {
         match serde_json::from_str(&line?)? {
             Command::Stop => break,
+            Command::Respond { token, accept } => {
+                if let Some(job) = engine.active.lock().unwrap().as_ref() {
+                    let _ = job.answers.send((token, accept));
+                }
+            }
             Command::Cancel => {
                 if let Some(job) = engine.active.lock().unwrap().as_ref() {
                     let _ = job.socket.shutdown(Shutdown::Both);

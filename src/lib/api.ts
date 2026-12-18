@@ -16,6 +16,7 @@ export const recopyImage = (filePath: string) => invoke("recopy_image", { filePa
  */
 export const allowImagePreview = (path: string) => invoke<boolean>("allow_image_preview", { path });
 export interface OcrStatus {
+  installed_bytes: number;
   engine_available: boolean;
   engine_ready: boolean;
   models_ready: boolean;
@@ -33,6 +34,7 @@ export interface OcrProgress {
   total: number | null;
 }
 export const getOcrStatus = () => invoke<OcrStatus>("get_ocr_status");
+export const uninstallOcr = () => invoke<void>("uninstall_ocr");
 let ocrInstallPromise: Promise<void> | null = null;
 let ocrInstallProgress: OcrProgress | null = null;
 let reportOcrProgress: ((progress: OcrProgress) => void) | null = null;
@@ -75,9 +77,7 @@ export const clearHistory = () => invoke("clear_history");
 export const updateSettings = (payload: AppSettings) => invoke<AppSettings>("update_settings", { payload });
 export const updateCaptureExclusions = (apps: SourceApp[]) => invoke<AppSettings>("update_capture_exclusions", { apps });
 export const updateHotkey = async (actionKey: HotkeyActionKey, hotkeyValue: string) => {
-  const result = await invoke<HotkeySetting>("update_hotkey_setting", { actionKey, hotkeyValue });
-  await invoke("reload_global_shortcuts");
-  return result;
+  return invoke<HotkeySetting>("update_hotkey_setting", { actionKey, hotkeyValue });
 };
 export const unregisterAllShortcuts = () => invoke("unregister_all_shortcuts");
 export const reloadGlobalShortcuts = () => invoke("reload_global_shortcuts");

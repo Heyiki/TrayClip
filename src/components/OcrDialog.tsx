@@ -7,14 +7,14 @@ import { useTranslation } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-interface OcrDialogProps {
-    clipId: number;
-    imagePath: string;
-    onClose: () => void;
-}
+type OcrDialogProps = { onClose: () => void } & (
+    { clipId: number; imagePath: string; refresh?: never } |
+    { clipId?: never; imagePath?: never; refresh: () => Promise<void> }
+    );
 
-export function OcrDialog({ clipId, imagePath, onClose }: OcrDialogProps) {
-    const { t } = useTranslation();
+export function OcrDialog({ clipId, imagePath, onClose, refresh }: OcrDialogProps) {
+    const { t, locale } = useTranslation();
+    const title = refresh ? t.ocrPlugin : t.ocrTitle;
     const [phase, setPhase] = useState<"checking" | "download" | "installing" | "working" | "done" | "error">("checking");
     const [text, setText] = useState("");
     const [error, setError] = useState("");
@@ -26,6 +26,7 @@ export function OcrDialog({ clipId, imagePath, onClose }: OcrDialogProps) {
     const busy = useRef(false);
 
     const run = useCallback(async () => {
+        if (refresh) { onClose(); return; }
         if (busy.current) return;
         busy.current = true;
         setPhase("working");
@@ -44,7 +45,7 @@ export function OcrDialog({ clipId, imagePath, onClose }: OcrDialogProps) {
         } finally {
             busy.current = false;
         }
-    }, [clipId, imagePath]);
+    }, [clipId, imagePath, refresh, onClose]);
 
     const install = useCallback(async (offline: boolean) => {
         if (busy.current) return;
@@ -57,7 +58,7 @@ export function OcrDialog({ clipId, imagePath, onClose }: OcrDialogProps) {
             if (offline && !archive) return;
             setPhase("installing");
             setProgress(null);
-            await installOcr(archive, (next) => { if (active.current) setProgress(next); });
+            await installOcr(archive, (next) => { if (active.current) setProgress(next); }).finally(refresh);
             installed = true;
         } catch (reason) {
             if (active.current) {
@@ -132,8 +133,8 @@ export function OcrDialog({ clipId, imagePath, onClose }: OcrDialogProps) {
                 onPointerDownOutside={(event) => event.preventDefault()}
             >
                 <DialogHeader>
-                    <DialogTitle className="text-sm">{t.ocrTitle}</DialogTitle>
-                    <DialogDescription className="sr-only">{t.ocrTitle}</DialogDescription>
+                    <DialogTitle className="text-sm">{title}</DialogTitle>
+                    <DialogDescription className="sr-only">{title}</DialogDescription>
                 </DialogHeader>
                 {phase === "checking" || phase === "working" || phase === "installing" ? (
                     <div role="status" className="space-y-2 py-4 text-sm text-muted-foreground">
@@ -169,7 +170,7 @@ export function OcrDialog({ clipId, imagePath, onClose }: OcrDialogProps) {
                                 </p>
                                 <div className="flex flex-wrap gap-2">
                                     <Button size="sm" onClick={() => void install(false)}>
-                                        <Download className="size-4" />{t.ocrDownload}
+                                        <Download className="size-4" />{refresh ? (locale === "en" ? "Install" : "下载并安装") : t.ocrDownload}
                                     </Button>
                                     {!status.engine_ready && status.engine_url ? <Button size="sm" variant="outline" onClick={() => void downloadInBrowser()}>
                                         <ExternalLink className="size-4" />{t.ocrBrowserDownload}
@@ -200,12 +201,13 @@ export function OcrDialog({ clipId, imagePath, onClose }: OcrDialogProps) {
                         <RotateCcw className="size-4" />{t.ocrRetry}
                     </Button>
                 )}
-                {error ? <p role="alert" className="break-words text-xs text-destructive [overflow-wrap:anywhere]">{t.ocrFailed}: {error}</p> : null}
+                {error ? <p role="alert" className="break-words text-xs text-destructive [overflow-wrap:anywhere]">{refresh ? title : t.ocrFailed}: {error}</p> : null}
             </DialogContent>
         </Dialog>
     );
 }
 
-function formatBytes(bytes: number) {
+export function formatBytes(bytes: number) {
+    if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024)} KiB`;
     return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 }

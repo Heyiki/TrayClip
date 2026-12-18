@@ -20,7 +20,7 @@ function formatModifiers(event: KeyboardEvent): string[] {
   if (event.ctrlKey) mods.push("Ctrl");
   if (event.altKey) mods.push("Alt");
   if (event.shiftKey) mods.push("Shift");
-  if (event.metaKey) mods.push("Meta");
+  if (event.metaKey) mods.push("Super");
   return mods;
 }
 
@@ -28,10 +28,10 @@ function isModifierKey(key: string): boolean {
   return ["Control", "Alt", "Shift", "Meta"].includes(key);
 }
 
-const MAC_SYMBOLS: Record<string, string> = { Meta: "⌘", Alt: "⌥", Shift: "⇧", Ctrl: "⌃", Space: "Space" };
+const MAC_SYMBOLS: Record<string, string> = { Meta: "⌘", Super: "⌘", Alt: "⌥", Shift: "⇧", Ctrl: "⌃", Space: "Space" };
 
 function formatHotkeyDisplay(combo: string): string {
-  if (!isMac) return combo;
+  if (!isMac) return combo.replace("Super+", "Win+");
   return combo.split("+").map((p) => MAC_SYMBOLS[p] ?? p).join("");
 }
 
@@ -47,7 +47,9 @@ export function HotkeyRecorder({ actionKey, currentValue, onSave }: HotkeyRecord
   const [preview, setPreview] = useState("");
   const blurTimerRef = useRef<number | null>(null);
 
+  const recordingRef = useRef(false);
   const stopRecording = useCallback((reload = true) => {
+    recordingRef.current = false;
     setRecording(false);
     setPreview("");
     if (reload) void reloadGlobalShortcuts();
@@ -56,7 +58,7 @@ export function HotkeyRecorder({ actionKey, currentValue, onSave }: HotkeyRecord
   useEffect(() => {
     return () => {
       if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
-      void reloadGlobalShortcuts();
+      if (recordingRef.current) void reloadGlobalShortcuts();
     };
   }, []);
 
@@ -68,7 +70,9 @@ export function HotkeyRecorder({ actionKey, currentValue, onSave }: HotkeyRecord
       if (e.key === "Escape") { stopRecording(true); return; }
       if (isModifierKey(e.key)) { setPreview(formatModifiers(e).join("+") + "+"); return; }
       const parts = formatModifiers(e);
-      parts.push(normalizeKey(e.key));
+      // Option and dead keys can produce characters such as π instead of P.
+      const physical = isMac && e.code.match(/^(?:Key([A-Z])|Digit([0-9]))$/);
+      parts.push(physical ? physical[1] || physical[2] : normalizeKey(e.key));
       const combo = parts.join("+");
       stopRecording(false);
       onSave(actionKey, combo);
@@ -83,7 +87,7 @@ export function HotkeyRecorder({ actionKey, currentValue, onSave }: HotkeyRecord
     if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current);
     blurTimerRef.current = window.setTimeout(() => {
       blurTimerRef.current = null;
-      stopRecording(true);
+      if (recordingRef.current) stopRecording(true);
     }, 150);
   };
 
@@ -98,7 +102,7 @@ export function HotkeyRecorder({ actionKey, currentValue, onSave }: HotkeyRecord
                         : "bg-muted text-foreground/70 hover:text-foreground"
                 }`}
                 tabIndex={0}
-                onClick={() => { setRecording(true); setPreview(t.pressHotkey); void unregisterAllShortcuts(); }}
+                onClick={() => { if (blurTimerRef.current !== null) window.clearTimeout(blurTimerRef.current); recordingRef.current = true; setRecording(true); setPreview(t.pressHotkey); void unregisterAllShortcuts(); }}
                 onBlur={handleBlur}
             >
               {recording ? preview : formatHotkeyDisplay(currentValue)}

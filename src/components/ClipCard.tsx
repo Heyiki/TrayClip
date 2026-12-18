@@ -4,6 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AppSettings, ClipGroup, ClipListItem, SourceApp } from "@/lib/types";
 import { useContext } from "react";
 import { TransferEntry } from "@/hooks/useTransfer";
+import { OcrReady } from "@/hooks/useOcrPlugin";
 import { sameSourceApp } from "@/lib/capture-exclusions";
 import { useTranslation } from "@/lib/i18n";
 import { useImagePreview } from "@/hooks/useImagePreview";
@@ -15,6 +16,10 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuPortal,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { GroupSelect } from "@/components/GroupSelect";
@@ -34,6 +39,33 @@ function isImagePath(path: string): boolean {
   const dot = path.lastIndexOf(".");
   if (dot < 0) return false;
   return IMAGE_EXTENSIONS.has(path.slice(dot).toLowerCase());
+}
+
+function SendToDevice({ clipId }: { clipId: number }) {
+  const transfer = useContext(TransferEntry);
+  const { locale } = useTranslation();
+  if (!transfer) return null;
+  const en = locale === "en";
+  return <ContextMenuSub>
+    <ContextMenuSubTrigger>
+      <ArrowLeftRight className="size-4" />
+      {en ? "Send to device" : "发送到设备"}
+    </ContextMenuSubTrigger>
+    <ContextMenuPortal>
+      <ContextMenuSubContent className="max-h-[min(60vh,240px)] max-w-44 overflow-y-auto" collisionPadding={6}>
+        {!transfer.devices.length && <ContextMenuItem disabled>{en ? "No paired devices" : "暂无已配对设备"}</ContextMenuItem>}
+        {transfer.devices.map(({ id, name, online }) => (
+            <ContextMenuItem key={id} disabled={!online || transfer.busy} title={name}
+                             onSelect={() => transfer.sendClip(id, clipId)}>
+              <span className={`size-1.5 shrink-0 rounded-full ${online ? "bg-emerald-500" : "bg-muted-foreground"}`} />
+              <span className="truncate">{name}</span>
+              {transfer.devices.some(d => d.name === name && d.id !== id) && <code className="text-xs">{id.slice(0, 4).toUpperCase()}</code>}
+              {!online && <span className="ml-auto shrink-0 text-xs">{en ? "Offline" : "离线"}</span>}
+            </ContextMenuItem>
+        ))}
+      </ContextMenuSubContent>
+    </ContextMenuPortal>
+  </ContextMenuSub>;
 }
 
 function FileThumb({ path, onClick }: { path: string; onClick: () => void }) {
@@ -95,7 +127,7 @@ export const ClipCard = memo(function ClipCard({
                                                  onExcludeApp,
                                                }: ClipCardProps) {
   const { t, locale } = useTranslation();
-  const transfer = useContext(TransferEntry);
+  const ocrReady = useContext(OcrReady);
   const typeLabel = t.contentType[clip.content_type] ?? clip.content_type.slice(0, 4).toUpperCase();
   const isFilePaths = clip.content_type === "file_paths";
   const imagePaths = useMemo(() => isFilePaths ? clip.file_paths.filter(isImagePath) : [], [isFilePaths, clip.file_paths]);
@@ -132,6 +164,7 @@ export const ClipCard = memo(function ClipCard({
   const { llmState, enabled: llmEnabled, config: llmConfig, close: closeLlmDialog, handleExtractKeywords, handleSummarize } = useClipLlm(settings);
   const [translateOpen, setTranslateOpen] = useState(false);
   const [ocrOpen, setOcrOpen] = useState(false);
+  const closeOcr = useCallback(() => setOcrOpen(false), []);
   const [qrOpen, setQrOpen] = useState(false);
   const qrRequested = useRef(false);
   const [translateText, setTranslateText] = useState<string | null>(null);
@@ -335,7 +368,7 @@ export const ClipCard = memo(function ClipCard({
 
             {/* LLM Dialog */}
             {ocrOpen && previewPaths[0] ? (
-                <OcrDialog clipId={clip.id} imagePath={previewPaths[0]} onClose={() => setOcrOpen(false)} />
+                <OcrDialog clipId={clip.id} imagePath={previewPaths[0]} onClose={closeOcr} />
             ) : null}
             {qrOpen && previewPaths[0] ? (
                 <QrDialog clipId={clip.id} imagePath={previewPaths[0]} onClose={() => setQrOpen(false)} />
@@ -395,16 +428,13 @@ export const ClipCard = memo(function ClipCard({
             {json ? <Braces className="size-4" /> : <Copy className="size-4" />}
             {json ? t.jsonCopy : t.copy}
           </ContextMenuItem>
-          {transfer && <ContextMenuItem onSelect={() => transfer(clip)}>
-            <ArrowLeftRight className="size-4" />
-            {locale === "en" ? "Send to device" : "发送到设备"}
-          </ContextMenuItem>}
+          <SendToDevice clipId={clip.id} />
           {previewPaths.length === 1 && previewPaths[0].toLowerCase().endsWith(".png") ? (
               <ContextMenuItem onSelect={() => { qrRequested.current = true; }}>
                 <QrCode className="size-4" />{t.qrRecognize}
               </ContextMenuItem>
           ) : null}
-          {previewPaths.length === 1 && !previewPaths[0].toLowerCase().endsWith(".svg") && !previewPaths[0].toLowerCase().endsWith(".ico") ? (
+          {ocrReady && previewPaths.length === 1 && /\.(png|jpe?g|bmp|webp|gif|tiff?)$/i.test(previewPaths[0]) ? (
               <ContextMenuItem onClick={() => setOcrOpen(true)}>
                 <ScanText className="size-4" />{t.ocrRecognize}
               </ContextMenuItem>
