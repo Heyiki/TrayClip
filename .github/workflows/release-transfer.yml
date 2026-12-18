@@ -1,0 +1,95 @@
+name: Release Transfer Engine
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: release-transfer
+
+jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+      - run: python scripts/test-transfer-release.py
+      - id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          repository=$(python scripts/distribution.py)
+          [[ "${GITHUB_REPOSITORY,,}" == "${repository,,}" ]]
+          tag=$(python scripts/transfer_release.py prepare)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists. Do not overwrite it."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - run: cargo test --locked --manifest-path src-tauri/transfer-engine/Cargo.toml
+      - if: runner.os == 'Linux'
+        run: python scripts/test-transfer.py
+      - run: python scripts/build-transfer.py --ci ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: transfer-${{ matrix.target }}
+          path: src-tauri/target/transfer/trayclip-transfer-${{ matrix.target }}.bin
+          if-no-files-found: error
+
+  draft:
+    needs: [prepare, build]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: transfer-*
+          merge-multiple: true
+          path: engines
+      - working-directory: engines
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ENGINE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          python ../scripts/transfer_release.py manifest
+          gh release create "$ENGINE_TAG" --target "$GITHUB_SHA" --draft --prerelease \
+            --title "Transfer engine $ENGINE_TAG" --notes "Optional LAN transfer engine for TrayClip." \
+            trayclip-transfer-*.bin transfer-engine.json
+          cat transfer-engine.json >> "$GITHUB_STEP_SUMMARY"

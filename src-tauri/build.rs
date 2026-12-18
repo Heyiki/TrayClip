@@ -10,6 +10,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=TRAYCLIP_TRANSFER_SHA256");
     println!("cargo:rerun-if-env-changed=TRAYCLIP_TRANSFER_BYTES");
     println!("cargo:rerun-if-env-changed=TRAYCLIP_TRANSFER_TAG");
+    println!("cargo:rerun-if-env-changed=TRAYCLIP_TRANSFER_VERSION");
     println!("cargo:rerun-if-env-changed=TRAYCLIP_OCR_MANIFEST");
     println!("cargo:rustc-env=TRAYCLIP_TARGET={}", std::env::var("TARGET").unwrap());
     let manifest = match std::env::var_os("TRAYCLIP_OCR_MANIFEST") {

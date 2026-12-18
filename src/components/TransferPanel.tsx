@@ -69,16 +69,17 @@ export function TransferSettings({ transfer }: { transfer: Transfer }) {
     const { config } = status;
     return <section className="space-y-1 pt-2 text-xs">
         <div className={row}><ArrowLeftRight className="size-4" /><strong className="flex-1">{title}</strong>
-            <span className={hint}>{status.installed ? l('已安装', 'Installed') : status.present ? l('需更新', 'Update required') : l('未安装', 'Not installed')}</span>
+            <span className={hint}>{status.installed ? l('已安装', 'Installed') : !status.available ? l('不可用', 'Unavailable') : status.present ? l('需更新', 'Update required') : l('未安装', 'Not installed')}</span>
             {status.installed && <Switch aria-label={title} disabled={pending} checked={!!id} onCheckedChange={enabled => act('enable', { enabled })} />}
         </div>
         <p className={hint}>{l('在两台电脑间手动发送剪贴板内容、图片和文件。', 'Send clips, images and files between computers.')}</p>
+        {status.version && <p className={hint}>{status.installed ? l('当前版本', 'Installed version') : l('可用版本', 'Available version')} · v{status.version}</p>}
         {status.installedBytes > 0 && <p className={hint}>{l('占用空间', 'Installed size')} · {formatBytes(status.installedBytes)}</p>}
         {!status.installed ? <>
             {!!status.downloadBytes && <p className={hint}>{l('插件大小', 'Plugin size')} · {formatBytes(status.downloadBytes)}</p>}
             {!status.available ? <p className={hint}>{l('此版本未配置互传引擎。', 'No engine configured for this build.')}</p> :
                 <div className="flex gap-2">
-                    {status.download && <Button size="sm" disabled={pending} onClick={() => act('install')}>{pending ? '…' : l('安装插件', 'Install')}</Button>}
+                    {status.download && <Button size="sm" disabled={pending} onClick={() => act('install')}>{pending ? '…' : status.present ? l('更新插件', 'Update plugin') : l('安装插件', 'Install')}</Button>}
                     <Button variant="outline" size="sm" disabled={pending} onClick={async () => {
                         const source = await open({ multiple: false });
                         if (source) void act('install', { source });

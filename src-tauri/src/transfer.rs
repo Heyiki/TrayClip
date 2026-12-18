@@ -552,7 +552,8 @@ async fn run(app: AppHandle, action: Action) -> Result<Value> {
         _ => {
             ensure!(installed, "Install engine first");
             match action {
-                Action::Install { .. } => config.enabled = false,
+                // First installs default to off; updates retain the user's preference.
+                Action::Install { .. } => {}
                 Action::Enable { enabled } => config.enabled = enabled,
                 Action::Configure { name, dir } => {
                     ensure!(
@@ -585,6 +586,7 @@ async fn run(app: AppHandle, action: Action) -> Result<Value> {
     }
     Ok(
         json!({"installed":installed,"available":HASH.is_some(),"download":option_env!("TRAYCLIP_TRANSFER_TAG").is_some(),
+            "version":option_env!("TRAYCLIP_TRANSFER_VERSION"),
             "config":{"name":config.name,"dir":config.dir,"trusted":config.trusted,"enabled":config.enabled},
             "running":slot.is_some(),"present":exe.exists(),
             "installedBytes":exe.metadata().map(|m|m.len()).unwrap_or_default(),

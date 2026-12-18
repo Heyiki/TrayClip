@@ -15,6 +15,9 @@ jobs:
       publish: ${{ steps.repository.outputs.publish }}
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
       - name: Check configured distribution repository
         id: repository
         run: |
@@ -25,6 +28,9 @@ jobs:
             echo "publish=false" >> "$GITHUB_OUTPUT"
             echo "Skipping release: this checkout is not the configured distribution repository."
           fi
+      - name: Check transfer pin before creating an application draft
+        if: steps.repository.outputs.publish == 'true'
+        run: python scripts/transfer_release.py check
       - name: Prepare draft release
         if: steps.repository.outputs.publish == 'true'
         env:
@@ -94,17 +100,10 @@ jobs:
       - name: Test OCR packaging
         run: python scripts/ocr/test-package-engine.py
 
-      - name: Test standalone transfer engine
-        run: cargo test --locked --manifest-path src-tauri/transfer-engine/Cargo.toml
-
-      - name: Build and pin optional transfer engine
-        run: python scripts/build-transfer.py --ci ${{ matrix.target }}
-
-      - name: Attach transfer engine to draft
-        shell: bash
+      - name: Reuse and verify immutable transfer release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$GITHUB_REF_NAME" "src-tauri/target/transfer/trayclip-transfer-${{ matrix.target }}.bin" --clobber
+        run: python scripts/transfer_release.py reuse ${{ matrix.target }}
 
       - name: Test main application without OCR runtime
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --future-incompat-report

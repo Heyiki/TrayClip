@@ -117,7 +117,11 @@ Clear sent or received items separately in Transfer. This only clears the local 
 
 Right-click a clip, open **Send to device** and select an online paired device to send immediately. Offline devices are disabled. Use the title bar arrows to manage paired devices, discover nearby computers or select files and click **Send** next to a destination. Text (including the plain part of rich text) and clipboard images go to history without replacing the system clipboard. Files are saved sequentially to the selected folder with automatic renaming on conflicts. Batches support up to 256 items; folders, automatic sync and resume are excluded. Uninstalling clears pairing data but keeps received files.
 
-Use `npm run transfer:dev` or `npm run transfer:build` with Python 3, then import the matching `src-tauri/target/transfer/trayclip-transfer-<target>.bin`. The app checks the SHA-256 pinned at build time. Ordinary builds omit the pin. Release builds publish separate engine assets per platform. Run `python scripts/test-transfer.py` for a two-process loopback test.
+Use `npm run transfer:dev` or `npm run transfer:build` with Python 3.11+ for local testing, then import the matching `src-tauri/target/transfer/trayclip-transfer-<target>.bin` under Settings → Plugins. Ordinary local builds omit the pin. Run `python scripts/test-transfer.py` for a two-process loopback test.
+
+Run **Release Transfer Engine** in GitHub Actions for the initial `0.1.0` release. For subsequent engine changes, bump `src-tauri/transfer-engine/Cargo.toml` and update its `Cargo.lock` first. Review the four binaries, publish the `transfer-v<version>` draft as a prerelease, then commit its `transfer-engine.json` attachment as `config/transfer-engine.json` before tagging the app.
+
+App releases verify the pinned binary's size and SHA-256 without rebuilding or uploading it. Missing pins, missing binaries or mismatches block release. Existing installations are identified by checksum. Updating the plugin preserves pairings and the enabled setting.
 
 ## Project Structure
 

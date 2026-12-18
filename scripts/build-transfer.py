@@ -1,5 +1,5 @@
 """Build the optional engine and pin its exact bytes in the companion app."""
-import hashlib
+from transfer_release import metadata, version
 import os
 from pathlib import Path
 import shutil
@@ -24,15 +24,12 @@ asset = output / f"trayclip-transfer-{target}.bin"
 shutil.copyfile(binary, asset)
 if "apple" in target:
     subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", asset], check=True)
-digest = hashlib.sha256(asset.read_bytes()).hexdigest()
-size = asset.stat().st_size
+info = metadata(asset)
+digest, size = info["sha256"], info["size"]
 print(f"{asset}  SHA-256: {digest}", flush=True)
-if ci:
-    with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
-        print(f"TRAYCLIP_TRANSFER_SHA256={digest}", file=env)
-        print(f"TRAYCLIP_TRANSFER_BYTES={size}", file=env)
-        print(f"TRAYCLIP_TRANSFER_TAG={os.environ['GITHUB_REF_NAME']}", file=env)
-else:
+if not ci:
+    os.environ.pop("TRAYCLIP_TRANSFER_TAG", None)
+    os.environ["TRAYCLIP_TRANSFER_VERSION"] = version()
     os.environ["TRAYCLIP_TRANSFER_SHA256"] = digest
     os.environ["TRAYCLIP_TRANSFER_BYTES"] = str(size)
     subprocess.run(["node", "node_modules/@tauri-apps/cli/tauri.js", *sys.argv[1:]], check=True)

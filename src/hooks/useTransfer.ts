@@ -6,6 +6,7 @@ import { useTranslation } from '@/lib/i18n';
 export const TransferEntry = createContext<Transfer | null>(null);
 interface Pairing { type: 'pairing'; incoming: boolean; token: string; name: string; id: string }
 interface Status {
+    version: string | null;
     installedBytes: number; downloadBytes: number | null;
     pairing: Pairing | null;
     deviceId: string | null;

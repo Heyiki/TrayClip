@@ -34,8 +34,11 @@ async function main() {
                         engine_bytes: 16000000, missing_models: 3, missing_model_bytes: 16000000 };
                     if (cmd === 'install_ocr' || cmd === 'uninstall_ocr') { ocrReady = cmd === 'install_ocr'; return null; }
                     if (cmd === 'transfer_action' && sessionStorage.getItem('runningTransfer')) {
-                        if (args.action.op !== 'init') return null;
-                        return { installed: true, present: true, running: true, deviceId: 'abcd'.repeat(16),
+                        if (args.action.op === 'install') sessionStorage.removeItem('oldTransfer');
+                        else if (args.action.op !== 'init') return null;
+                        const installed = !sessionStorage.getItem('oldTransfer');
+                        return { installed, present: true, available: true, download: true, version: '0.1.0',
+                            running: installed, deviceId: installed ? 'abcd'.repeat(16) : null,
                             config: { name: 'Desktop', dir: 'Downloads', enabled: true, trusted: { '1111': 'Offline PC' } } };
                     }
                     if (cmd === 'get_config') return { settings, hotkeys };
@@ -78,6 +81,14 @@ async function main() {
         };
         // F5 rebuilds the webview without a second ready event from the live helper.
         await page.evaluate(() => sessionStorage.setItem("runningTransfer", "1"));
+        await page.evaluate(() => sessionStorage.setItem("oldTransfer", "1"));
+        await page.reload();
+        await openSettings();
+        await page.getByRole("tab", { name: "插件", exact: true }).click();
+        await page.getByText("可用版本 · v0.1.0", { exact: true }).waitFor();
+        await page.getByRole("button", { name: "更新插件" }).click();
+        await page.getByText("当前版本 · v0.1.0", { exact: true }).waitFor();
+        assert.equal(await page.getByRole("switch", { name: "局域网互传" }).getAttribute("aria-checked"), "true");
         await page.reload();
         const checkMenu = async ready => {
             await page.locator("[data-clip-card]").first().click({ button: "right" });

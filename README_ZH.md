@@ -116,7 +116,11 @@ Rust 测试会嵌入前端产物，需先执行 `npm run build`，再运行 `car
 
 右键剪贴板记录，在「发送到设备」子菜单中点击已配对的在线设备即可直接发送。离线设备不可选。点击顶部双向箭头可管理已配对设备、发现附近设备，或拖入、选择文件后点击目标设备旁的「发送」。文本（富文本取纯文本）和剪贴板图片进入历史，不覆盖系统剪贴板。普通文件按顺序保存到接收目录，同名自动改名。一次最多 256 项，不支持文件夹、自动同步或断点续传。卸载会清除配对，保留已接收文件。
 
-本地开发用 `npm run transfer:dev`，打包用 `npm run transfer:build`（需要 Python 3）。在设置中本地导入本次生成的 `src-tauri/target/transfer/trayclip-transfer-<target>.bin`。主程序仅接受构建时锁定的 SHA-256；普通构建不包含互传清单。发布工作流单独上传各平台引擎。运行 `python scripts/test-transfer.py` 可在回环地址测试两个独立进程。
+本地调试用 `npm run transfer:dev`，生成本地测试包用 `npm run transfer:build`（需要 Python 3.11+）。在「设置 → 插件」导入配套的 `src-tauri/target/transfer/trayclip-transfer-<target>.bin`。普通本地构建不包含互传清单。运行 `python scripts/test-transfer.py` 可在回环地址测试两个独立进程。
+
+互传引擎从 `0.1.0` 独立发版。首次直接运行 GitHub Actions 的 **Release Transfer Engine**；后续引擎有改动时先递增 `src-tauri/transfer-engine/Cargo.toml` 的版本并同步 `Cargo.lock`。审核四个平台的文件后，将 `transfer-v<版本>` 草稿保持为预发布并发布，用附件 `transfer-engine.json` 替换 `config/transfer-engine.json` 并提交，再打主程序标签。
+
+主程序发布只下载并核对固定引擎的大小和 SHA-256，不重新编译或上传插件。首次清单未填、文件缺失或校验失败都会阻止发布。旧文件按校验值识别，需更新时直接更新插件即可保留配对和开关。
 
 ## 目录
 
