@@ -150,6 +150,20 @@ async function main() {
         await page.getByRole('menuitem', { name: '发送到设备' }).hover();
         await targets.getByRole('menuitem', { name: /Laptop/ }).click();
         assert.equal(await page.evaluate(() => window.calls.filter(c => c.cmd === 'transfer_action' && c.args.action.op === 'send').length), 3);
+        await page.evaluate(async () => {
+            await window.transferEvent({ type: 'error', message: 'Offline' });
+            await window.transferEvent({ type: 'unpaired', id: 'abcd', name: 'Laptop' });
+        });
+        await page.getByText('已与 Laptop 解除配对').waitFor();
+        await page.locator('[data-clip-card]').first().click({ button: 'right' });
+        await page.getByRole('menuitem', { name: '发送到设备' }).hover();
+        await targets.waitFor();
+        assert.equal(await targets.getByRole('menuitem', { name: /Laptop/ }).count(), 0);
+        assert.equal(await targets.getByRole('menuitem', { name: /Offline PC/ }).count(), 1);
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        await page.getByRole('button', { name: '局域网互传' }).click();
+        await page.getByText('Laptop', { exact: true }).locator('../..').getByRole('button', { name: '配对' }).waitFor();
         await page.evaluate(() => { sessionStorage.removeItem("runningTransfer"); sessionStorage.setItem('testPlatform', 'MacIntel'); });
         await page.reload();
         await openSettings();

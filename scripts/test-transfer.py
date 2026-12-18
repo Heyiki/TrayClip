@@ -16,14 +16,15 @@ if not exe.exists():
 
 
 class Device:
-    def __init__(self, path, peer=None, destination=None):
+    def __init__(self, path, peer=None, destination=None, sessions=None, pending=None):
         self.path = path
         self.p = subprocess.Popen([exe, '--loopback-test'], cwd=path, stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, text=True, encoding='utf-8')
         children.callback(self.close)
         self.events = queue.Queue()
         threading.Thread(target=self.read, daemon=True).start()
-        self.write(name=path.name, dir=str(destination or path), trusted={peer: 'peer'} if peer else {})
+        self.write(name=path.name, dir=str(destination or path), trusted={peer: 'peer'} if peer else {},
+                   sessions=sessions or {}, pending=pending or {})
         self.ready = self.wait('ready')
         self.id = self.ready['id']
 
@@ -43,7 +44,7 @@ class Device:
             assert event['type'] != 'error', event
 
     def discover(self, other):
-        data = dict(trayclip_v1=other.id, name='peer', port=other.ready['port'])
+        data = dict(trayclip_v1=other.id, name='peer', port=other.ready['port'], unpair=True)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.sendto(json.dumps(data).encode(), ('127.0.0.1', self.ready['udp']))
         assert self.wait('peer')['id'] == other.id
@@ -95,7 +96,8 @@ with tempfile.TemporaryDirectory(dir=root / 'target') as d, ExitStack() as child
             assert sender.wait('error')['message'] == 'pair_rejected'
         else:
             for device, other in [(receiver, sender), (sender, receiver)]:
-                assert device.wait('store')['id'] == other.id
+                stored = device.wait('store')
+                assert stored['id'] == other.id and stored['token'] == request['token']
                 device.write(op='ack', ok=True)
                 assert device.wait('paired')['id'] == other.id
         sender.wait('idle')
@@ -132,6 +134,48 @@ with tempfile.TemporaryDirectory(dir=root / 'target') as d, ExitStack() as child
     sender.wait('error')
     sender.wait('idle')
     assert [p.name for p in b.iterdir()] == ['identity']
+    sender.close()
+    # Restart with a queued removal, as when the other computer was offline.
+    sender = Device(a, pending={receiver.id: request['token']})
+    sender.discover(receiver)
+    removal = receiver.wait('revoke')
+    assert removal['id'] == sender.id and removal['token'] == request['token']
+    receiver.write(op='ack', ok=True)
+    assert receiver.wait('unpaired')['id'] == sender.id
+    assert sender.wait('delivered')['id'] == receiver.id
+    receiver.wait('idle')
+    for src, dst in [(sender, receiver), (receiver, sender)]:
+        src.write(op='send', peer=dst.id, paths=[], text='blocked', image=False)
+        assert src.wait('error')['message'] == 'Unpaired device'
+    sender.close()
+    receiver.close()
+    # A delayed removal from an older pairing must not revoke the new one.
+    receiver = Device(b, sender.id, sessions={sender.id: 'f' * 64})
+    sender = Device(a, pending={receiver.id: request['token']})
+    sender.discover(receiver)
+    sender.wait('delivered')
+    receiver.wait('idle')
+    receiver.discover(sender)
+    receiver.write(op='send', peer=sender.id, paths=[], text='test', image=False)
+    assert receiver.wait('error')['message'] == 'peer_unpaired'
+    sender.wait('error')
+    sender.close()
+    receiver.close()
+    # Pre-upgrade pairings have no generation. A failed disk write must not
+    # acknowledge the removal; rediscovery retries without user intervention.
+    receiver = Device(b, sender.id)
+    sender = Device(a, pending={receiver.id: ''})
+    sender.discover(receiver)
+    assert receiver.wait('revoke')['token'] == ''
+    receiver.write(op='ack', ok=False)
+    assert receiver.wait('error')['message'] == 'pair_save_failed'
+    receiver.wait('idle')
+    threading.Event().wait(1.1)  # Discovery suppresses duplicate broadcasts for one second.
+    sender.discover(receiver)
+    assert receiver.wait('revoke')['id'] == sender.id
+    receiver.write(op='ack', ok=True)
+    receiver.wait('unpaired')
+    assert sender.wait('delivered')['token'] == ''
     sender.close()
     receiver.close()
     blocked = b/'not-a-directory'

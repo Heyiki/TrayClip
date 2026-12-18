@@ -21,9 +21,15 @@ struct Config {
     name: String,
     dir: PathBuf,
     trusted: HashMap<String, String>,
+    #[serde(default)]
+    sessions: HashMap<String, String>,
+    #[serde(default)]
+    pending: HashMap<String, String>,
 }
 #[derive(Serialize, Deserialize)]
 struct Beacon {
+    #[serde(default)]
+    unpair: bool,
     trayclip_v1: String,
     name: String,
     port: u16,
@@ -75,10 +81,12 @@ fn discover(
     port: u16,
     local: Ipv4Addr,
     target: SocketAddr,
+    pending: HashMap<String, String>,
 ) -> Result<()> {
     let socket = UdpSocket::bind((local, if local.is_loopback() { 0 } else { PORT }))?;
     let udp = socket.local_addr()?.port();
     let beacon = serde_json::to_vec(&Beacon {
+        unpair: true,
         trayclip_v1: id.clone(),
         name: engine.config.name.clone(),
         port,
@@ -89,6 +97,13 @@ fn discover(
         let _ = tx.send_to(&beacon, target);
         thread::sleep(Duration::from_secs(2));
     });
+    let (removals, requests) = mpsc::sync_channel(8);
+    let pending = Arc::new(Mutex::new(pending));
+    if !pending.lock().unwrap().is_empty() {
+        let queue = pending.clone();
+        let worker = engine.clone();
+        thread::spawn(move || worker.sync_removals(requests, queue));
+    }
     emit(json!({"type":"ready","id":id,"udp":udp,"port":port}));
     thread::spawn(move || {
         let mut buf = [0; 1024];
@@ -104,6 +119,7 @@ fn discover(
                 continue;
             }
             let Ok(Beacon {
+                unpair,
                 trayclip_v1: peer,
                 name,
                 port,
@@ -134,6 +150,17 @@ fn discover(
                 continue;
             }
             peers.insert(peer.clone(), (addr, Instant::now()));
+            drop(peers);
+            if unpair {
+                let mut pending = pending.lock().unwrap();
+                if let Some(token) = pending.get(&peer) {
+                    if engine.trusted.lock().unwrap().contains_key(&peer) {
+                        pending.remove(&peer);
+                    } else {
+                        let _ = removals.try_send((peer.clone(), token.clone(), addr));
+                    }
+                }
+            }
             emit(json!({"type":"peer","id":peer,"name":name}));
         }
     });
@@ -172,6 +199,9 @@ impl Engine {
                     let first = link.read(&mut buf)?;
                     if let Some(name) = first.strip_prefix(b"pair:") {
                         return engine.respond(&mut link, name, replies, rx);
+                    }
+                    if let Some(token) = first.strip_prefix(b"unpair:") {
+                        return engine.revoke(&mut link, token, rx);
                     }
                     if !engine.trusted.lock().unwrap().contains_key(&link.peer) {
                         link.send(b"unpaired")?;
@@ -226,8 +256,14 @@ fn main() -> Result<()> {
             .ok_or_else(|| anyhow::anyhow!("Missing config"))??,
     )?;
     let (key, id) = channel::identity()?;
+    let pending = std::mem::take(&mut config.pending);
+    // Only the main app needs display names. The helper tracks pairing generations.
+    let mut trusted = std::mem::take(&mut config.trusted);
+    for (id, value) in &mut trusted {
+        *value = config.sessions.remove(id).unwrap_or_default();
+    }
     let engine = Arc::new(Engine {
-        trusted: Mutex::new(std::mem::take(&mut config.trusted)),
+        trusted: Mutex::new(trusted),
         key,
         config,
         peers: Mutex::default(),
@@ -247,6 +283,7 @@ fn main() -> Result<()> {
         listener.local_addr()?.port(),
         local,
         (target, PORT).into(),
+        pending,
     )?;
     let server = engine.clone();
     thread::spawn(move || {

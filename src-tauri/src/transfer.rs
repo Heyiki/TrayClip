@@ -35,6 +35,10 @@ struct Config {
     name: String,
     dir: PathBuf,
     trusted: HashMap<String, String>,
+    #[serde(default)]
+    sessions: HashMap<String, String>,
+    #[serde(default)]
+    pending: HashMap<String, String>,
     enabled: bool,
 }
 impl Config {
@@ -56,9 +60,50 @@ impl Config {
                 .or_else(|_| app.path().home_dir())?
                 .join("TrayClip"),
             trusted: HashMap::new(),
+            sessions: HashMap::new(),
+            pending: HashMap::new(),
             enabled: false,
         })
     }
+    fn forget(&mut self, id: String) {
+        if self.trusted.remove(&id).is_some() {
+            let token = self.sessions.remove(&id).unwrap_or_default();
+            self.pending.insert(id, token);
+        }
+    }
+
+    fn update_pairing(&mut self, event: &Value) -> Result<()> {
+        let id = event["id"].as_str().context("Missing peer")?;
+        let token = event["token"].as_str().context("Missing pairing")?;
+        match event["type"].as_str() {
+            Some("store") => {
+                let name = event["name"].as_str().context("Missing name")?;
+                self.pending.remove(id);
+                self.trusted.insert(id.into(), name.into());
+                self.sessions.insert(id.into(), token.into());
+            }
+            Some("revoke") => {
+                ensure!(
+                    self.sessions
+                        .get(id)
+                        .map(String::as_str)
+                        .unwrap_or_default()
+                        == token,
+                    "Stale pairing"
+                );
+                self.trusted.remove(id);
+                self.sessions.remove(id);
+            }
+            Some("delivered") => {
+                if self.pending.get(id).is_some_and(|value| value == token) {
+                    self.pending.remove(id);
+                }
+            }
+            _ => anyhow::bail!("Invalid pairing event"),
+        }
+        Ok(())
+    }
+
     fn save(&self, root: &Path) -> Result<()> {
         let mut tmp = tempfile::NamedTempFile::new_in(root)?;
         serde_json::to_writer(&mut tmp, self)?;
@@ -274,6 +319,7 @@ fn start(app: AppHandle, root: PathBuf, exe: &Path, config: &Config) -> Result<C
         let service = app.state::<Service>();
         let mut import_error = None;
         let mut receipts = Receipts::default();
+        let mut revoked_name = None;
         for line in reader.lines().map_while(Result::ok) {
             let Ok(mut event) = serde_json::from_str::<Value>(&line) else {
                 break;
@@ -283,18 +329,30 @@ fn start(app: AppHandle, root: PathBuf, exe: &Path, config: &Config) -> Result<C
                 let Some(active) = slot.as_mut().filter(|c| c.child.id() == pid) else {
                     break;
                 };
-                if event["type"] == "store" {
+                if matches!(
+                    event["type"].as_str(),
+                    Some("store" | "revoke" | "delivered")
+                ) {
                     let stored = (|| -> Result<()> {
-                        let id = event["id"].as_str().context("Missing peer")?;
-                        let name = event["name"].as_str().context("Missing name")?;
                         let mut config = Config::load(&app, &root)?;
-                        config.trusted.insert(id.into(), name.into());
+                        if event["type"] == "revoke" {
+                            revoked_name = config
+                                .trusted
+                                .get(event["id"].as_str().context("Missing peer")?)
+                                .cloned();
+                        }
+                        config.update_pairing(&event)?;
                         config.save(&root)?;
                         trusted = config.trusted;
                         Ok(())
                     })();
-                    let _ = send(&mut active.child, &json!({"op":"ack","ok":stored.is_ok()}));
+                    if event["type"] != "delivered" {
+                        let _ = send(&mut active.child, &json!({"op":"ack","ok":stored.is_ok()}));
+                    }
                     continue;
+                }
+                if event["type"] == "unpaired" {
+                    event["name"] = json!(revoked_name.take().unwrap_or_else(|| "TrayClip".into()));
                 }
                 if event["type"] == "error"
                     && active.pairing.is_some()
@@ -511,9 +569,7 @@ async fn run(app: AppHandle, action: Action) -> Result<Value> {
                     config.name = name.trim().into();
                     config.dir = dir;
                 }
-                Action::Forget { id } => {
-                    config.trusted.remove(&id);
-                }
+                Action::Forget { id } => config.forget(id),
                 _ => unreachable!(),
             }
             config.save(&root)?;
@@ -528,7 +584,9 @@ async fn run(app: AppHandle, action: Action) -> Result<Value> {
         });
     }
     Ok(
-        json!({"installed":installed,"available":HASH.is_some(),"download":option_env!("TRAYCLIP_TRANSFER_TAG").is_some(),"config":config,"running":slot.is_some(),"present":exe.exists(),
+        json!({"installed":installed,"available":HASH.is_some(),"download":option_env!("TRAYCLIP_TRANSFER_TAG").is_some(),
+            "config":{"name":config.name,"dir":config.dir,"trusted":config.trusted,"enabled":config.enabled},
+            "running":slot.is_some(),"present":exe.exists(),
             "installedBytes":exe.metadata().map(|m|m.len()).unwrap_or_default(),
             "downloadBytes":option_env!("TRAYCLIP_TRANSFER_BYTES").and_then(|s|s.parse::<u64>().ok()),
             "pairing":slot.as_ref().and_then(|engine|engine.pairing.as_ref()),
@@ -539,6 +597,39 @@ async fn run(app: AppHandle, action: Action) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_forget_survives_restart_and_cannot_remove_a_new_pairing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config: Config = serde_json::from_value(json!({
+            "name":"A","dir":"downloads","enabled":true,"trusted":{"b":"B","c":"C"}
+        }))
+        .unwrap();
+        config.forget("b".into());
+        config.save(dir.path()).unwrap();
+        let mut config: Config =
+            serde_json::from_slice(&fs::read(dir.path().join("config.json")).unwrap()).unwrap();
+        assert_eq!(config.pending["b"], "");
+        assert!(!config.trusted.contains_key("b"));
+        config
+            .update_pairing(&json!({"type":"store","id":"b","name":"B","token":"new"}))
+            .unwrap();
+        assert!(config.pending.is_empty());
+        assert!(config
+            .update_pairing(&json!({"type":"revoke","id":"b","token":""}))
+            .is_err());
+        assert_eq!(config.trusted["b"], "B");
+        config.forget("b".into());
+        config
+            .update_pairing(&json!({"type":"delivered","id":"b","token":""}))
+            .unwrap();
+        assert_eq!(config.pending["b"], "new");
+        config
+            .update_pairing(&json!({"type":"delivered","id":"b","token":"new"}))
+            .unwrap();
+        assert!(config.pending.is_empty());
+        assert_eq!(config.trusted["c"], "C");
+    }
 
     #[test]
     fn notify_once_per_batch_only_for_successful_receives() {

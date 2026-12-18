@@ -2,7 +2,10 @@ use super::{emit, Channel, Engine};
 use anyhow::{ensure, Result};
 use serde_json::json;
 use std::{
+    collections::HashMap,
+    net::{SocketAddr, TcpStream},
     sync::mpsc::{Receiver, RecvTimeoutError},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -16,8 +19,62 @@ fn name(bytes: &[u8]) -> Result<&str> {
 }
 
 impl Engine {
+    // Local forgetting restarts the helper with a persisted queue. Retry only
+    // after discovery, without blocking normal sends or the discovery thread.
+    pub fn sync_removals(
+        &self,
+        requests: Receiver<(String, String, SocketAddr)>,
+        pending: Arc<Mutex<HashMap<String, String>>>,
+    ) {
+        for (id, token, addr) in requests {
+            if !pending.lock().unwrap().contains_key(&id) {
+                continue;
+            }
+            if self.notify_removal(&id, &token, addr).is_ok() {
+                emit(json!({"type":"delivered","id":id,"token":token}));
+                let mut queue = pending.lock().unwrap();
+                queue.remove(&id);
+                if queue.is_empty() {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn notify_removal(&self, id: &str, token: &str, addr: SocketAddr) -> Result<()> {
+        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
+        let mut link = Channel::connect(stream, &self.key, true)?;
+        ensure!(link.peer == id, "Device identity changed");
+        link.send(format!("unpair:{token}").as_bytes())?;
+        ensure!(link.read(&mut [0; 32])? == b"removed", "Not confirmed");
+        Ok(())
+    }
+
+    pub fn revoke(&self, link: &mut Channel, token: &[u8], ack: Receiver<bool>) -> Result<()> {
+        let token = std::str::from_utf8(token)?;
+        // A repeated or stale request is already satisfied. Only the authenticated
+        // peer can revoke itself; no device ID is accepted from the wire.
+        if self
+            .trusted
+            .lock()
+            .unwrap()
+            .get(&link.peer)
+            .map(String::as_str)
+            == Some(token)
+        {
+            emit(json!({"type":"revoke","id":link.peer,"token":token}));
+            ensure!(
+                ack.recv_timeout(Duration::from_secs(5))?,
+                "pair_save_failed"
+            );
+            self.trusted.lock().unwrap().remove(&link.peer);
+            emit(json!({"type":"unpaired","id":link.peer}));
+        }
+        link.send(b"removed")
+    }
+
     fn store(&self, link: &Channel, name: &str, ack: &Receiver<bool>) -> Result<()> {
-        emit(json!({"type":"store","id":link.peer,"name":name}));
+        emit(json!({"type":"store","id":link.peer,"name":name,"token":link.token}));
         ensure!(
             ack.recv_timeout(Duration::from_secs(5))?,
             "pair_save_failed"
@@ -25,7 +82,7 @@ impl Engine {
         self.trusted
             .lock()
             .unwrap()
-            .insert(link.peer.clone(), name.into());
+            .insert(link.peer.clone(), link.token.clone());
         emit(json!({"type":"paired","id":link.peer,"name":name}));
         Ok(())
     }

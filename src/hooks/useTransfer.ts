@@ -16,7 +16,7 @@ interface Item {
     type: 'progress' | 'done'; name: string; peer: string; sending: boolean;
     size: number; done: number; kind: 'file' | 'text' | 'image';
 }
-type Event = Item | Pairing | { type: 'paired'; id: string; name: string } | { type: 'ready'; id: string } | { type: 'peer'; id: string; name: string }
+type Event = Item | Pairing | { type: 'paired' | 'unpaired'; id: string; name: string } | { type: 'ready'; id: string } | { type: 'peer'; id: string; name: string }
     | { type: 'idle' | 'stopped' } | { type: 'error' | 'received'; message: string };
 interface Peer { id: string; name: string; seen: number }
 
@@ -24,7 +24,7 @@ export function useTransfer() {
     const { locale } = useTranslation();
     const quick = useRef<{ name: string; sent: boolean } | null>(null);
     const [sending, setSending] = useState(false);
-    const [feedback, setFeedback] = useState<{ kind: 'paired' | 'sent' | 'failed' | 'received'; text: string }>();
+    const [feedback, setFeedback] = useState<{ kind: 'paired' | 'unpaired' | 'sent' | 'failed' | 'received'; text: string }>();
     useEffect(() => {
         if (!feedback) return;
         const timer = window.setTimeout(() => setFeedback(undefined), 4000);
@@ -83,6 +83,15 @@ export function useTransfer() {
                     setStatus(old => old && ({ ...old, config: { ...old.config, trusted: { ...old.config.trusted, [e.id]: e.name } } }));
                     setFeedback({ kind: 'paired', text: e.name });
                     break;
+                case 'unpaired':
+                    setStatus(old => {
+                        if (!old) return old;
+                        const trusted = { ...old.config.trusted };
+                        delete trusted[e.id];
+                        return { ...old, config: { ...old.config, trusted } };
+                    });
+                    setFeedback({ kind: 'unpaired', text: e.name });
+                    break;
                 case 'received': setFeedback({ kind: 'received', text: e.message }); break;
                 case 'ready': setId(e.id); setPeers([]); break;
                 case 'peer': setPeers(old => [...old.filter(p => p.id !== e.id), { ...e, seen: Date.now() }].sort((a,b) => a.id.localeCompare(b.id))); break;
@@ -108,9 +117,10 @@ export function useTransfer() {
     const en = locale === 'en';
     const name = feedback?.text;
     const notice = feedback?.kind === 'paired' ? (en ? `Paired with ${name}` : `已与 ${name} 配对`)
-        : feedback?.kind === 'sent' ? (en ? `Sent to ${name}` : `已发送到 ${name}`)
-            : feedback?.kind === 'failed' ? (en ? `Could not send to ${name}. Check Transfer for details.` : `发送到 ${name} 失败，请在互传页查看详情`)
-                : name ?? null;
+        : feedback?.kind === 'unpaired' ? (en ? `Unpaired from ${name}` : `已与 ${name} 解除配对`)
+            : feedback?.kind === 'sent' ? (en ? `Sent to ${name}` : `已发送到 ${name}`)
+                : feedback?.kind === 'failed' ? (en ? `Could not send to ${name}. Check Transfer for details.` : `发送到 ${name} 失败，请在互传页查看详情`)
+                    : name ?? null;
     return { status, id, devices, nearby, recent, clearRecent, pairing, current, error, pending, busy, act, sendClip, paths, setPaths,
         notice, dismissNotice: () => setFeedback(undefined) };
 }

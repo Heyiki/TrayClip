@@ -111,6 +111,8 @@ Open **Settings → Plugins** to see installation status, download size and disk
 
 Install and enable the extension under **Settings → Plugins → LAN transfer** on both computers on the same IPv4 LAN. Open **Transfer** using the arrows in the title bar and click **Pair** next to a nearby device. Compare the codes on both screens and accept on the other computer only if they match. You can decline the request or let it expire after 60 seconds. Once paired, either computer can send items without further prompts. Discovery uses UDP broadcast on port 43862 and transfers use encrypted TCP. Disabling the plugin stops the listener and hides both transfer shortcuts.
 
+**Forget** removes the local pairing immediately and notifies the other computer to remove it too. If the other computer is offline, TrayClip retries when both are running Transfer on the same LAN and discovery resumes. Both plugins must support this feature. Pair again to resume transfers.
+
 Clear sent or received items separately in Transfer. This only clears the local session list and keeps received files and clipboard history.
 
 Right-click a clip, open **Send to device** and select an online paired device to send immediately. Offline devices are disabled. Use the title bar arrows to manage paired devices, discover nearby computers or select files and click **Send** next to a destination. Text (including the plain part of rich text) and clipboard images go to history without replacing the system clipboard. Files are saved sequentially to the selected folder with automatic renaming on conflicts. Batches support up to 256 items; folders, automatic sync and resume are excluded. Uninstalling clears pairing data but keeps received files.
