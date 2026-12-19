@@ -1,7 +1,7 @@
 export const messages = {
     "zh-CN": {
         title: "TrayClip · 轻量、本地优先的剪贴板管理工具",
-        description: "TrayClip 是轻量、本地优先的开源剪贴板管理工具。保存历史、搜索、分组置顶，支持文本多选合并和离线 OCR 图片文字识别，适用于 Windows、macOS 和 Linux。",
+        description: "TrayClip 是轻量、本地优先的开源剪贴板管理工具。搜索历史、分组置顶、合并复制文本，按需安装离线 OCR、局域网互传和 MCP 插件。支持 Windows、macOS 和 Linux。",
         skip: "跳转到正文", home: "TrayClip 首页", openMenu: "打开导航", closeMenu: "关闭导航", navigation: "主导航",
         features: "功能", preview: "产品一览", faq: "常见问题", download: "下载", downloadApp: "下载 TrayClip", source: "查看源代码",
         language: "语言", languageAuto: "跟随浏览器", appearance: "外观", themeAuto: "跟随系统", light: "亮色", dark: "暗色",
@@ -15,13 +15,16 @@ export const messages = {
         featuresCopy: ["找回刚才的链接，或整理长期使用的片段。", "不需要再开一个文档暂存。"],
         featureItems: [
             { name: "记录与搜索", text: "自动收集文字、富文本、图片和文件路径，按内容或来源应用搜索。", tag: "历史记录" },
+            { name: "按应用排除采集", text: "在设置中添加要排除的应用，也可以右键有来源标识的记录来排除该应用。规则保存后立即生效，已有记录会保留。", tag: "采集排除" },
             { name: "分组与置顶", text: "按项目或用途建立分组。置顶的条目不会随历史记录自动清理。", tag: "分组管理" },
             { name: "快捷调用", text: "唤起后直接用 ↑ / ↓ 选择、Enter 复制。Ctrl+1～9 复制前九条，Ctrl+F 搜索；macOS 使用 Command。Windows 支持复制后自动粘贴。", tag: "快捷调用" },
             { name: "文本多选合并", text: "Shift 范围选择，Ctrl+点击追加或取消，macOS 使用 Command。用悬浮工具栏或 Enter 按列表顺序合并全文，以换行分隔；仅输出纯文本，不组合图片或文件。", tag: "组合复制" },
             { name: "离线图片文字识别", text: "从剪贴板图片中提取文字，编辑后即可复制。OCR 引擎和模型按需下载，准备完成后在本机离线识别，图片不上传。", tag: "离线 OCR" },
+            { name: "局域网互传", text: "在同一局域网内配对两台电脑，右键发送一段文字或一张图片，也可以拖入文件发送。收到的文字和图片会加入历史，不覆盖当前剪贴板。", tag: "互传插件" },
             { name: "备份与恢复", text: "将本地记录导出为 ZIP，在需要时恢复数据。无需账号，也没有云端同步。", tag: "本地优先" },
             { name: "中英文与亮暗主题", text: "应用支持简体中文、英文及亮暗主题，适应不同的桌面环境。", tag: "外观" },
             { name: "可选翻译与 AI", text: "在线翻译、摘要与关键词提取按需使用。AI 接口由你配置，相关文本发送至对应服务。", tag: "可选 AI" },
+            { name: "用 MCP 连接 AI 客户端", text: "让 AI 从你指定的分组里找出几段笔记，整理后存回分组。也可以单独授权它读取当前剪贴板或写入译文，方便直接粘贴。", tag: "MCP 插件" },
         ],
         demo: {
             title: "TrayClip 交互演示", badge: "示例数据", resetAction: "恢复示例",
@@ -45,7 +48,11 @@ export const messages = {
         faqEyebrow: "使用之前", faqHeading: "常见问题", ask: "在 GitHub 提问",
         faqItems: [
             ["需要注册账号吗？", "不需要。安装后即可使用剪贴板历史、搜索、分组与置顶等本地功能。"],
-            ["剪贴板内容会上传吗？", "剪贴板历史默认保存在本机，不做云端同步。OCR 在本机识别，图片不上传。使用在线翻译或 AI 功能时，相关文本会发送至对应服务；AI 服务使用你配置的接口。"],
+            ["剪贴板内容会上传吗？", "历史记录保存在本机，不做云端同步。离线 OCR 不上传图片。局域网互传只把你选择的内容发送到配对设备。在线翻译和内置 AI 功能会把相关文本发送到对应服务；通过 MCP 连接的客户端也可能把获授权的文本发送给云端模型。"],
+            ["如何安装和更新插件？", "打开“设置 → 插件”，按需安装离线 OCR、局域网互传或 MCP 服务。兼容的插件可以单独更新，无需重装 TrayClip。OCR 和局域网互传一起检查更新，MCP 服务有独立的更新入口。更新或卸载 MCP 前，请先关闭服务并断开客户端。"],
+            ["如何让两台电脑互传内容？", "将两台电脑接入同一 IPv4 局域网，分别安装并开启局域网互传插件。点击标题栏的双向箭头，选择附近设备并发起配对。核对两端的配对码，一致后再接受。配对后双方都可直接发送，无需逐次确认。普通文件保存在接收目录，剪贴板历史不会自动同步。"],
+            ["如何连接 MCP 客户端？", "从 TrayClip v0.5.2 起，可在“设置 → 插件 → MCP 服务”安装插件。首次安装会自动生成 Token，请在离开页面前复制客户端配置。选择权限和要共享的分组，开启服务，再把配置添加到支持 stdio 的客户端。无需填写端口。如果配置丢失或泄露，刷新 Token 后旧配置立即失效，请更新所有客户端并重新连接。"],
+            ["MCP 能访问哪些内容？", "MCP 提供 10 个工具，6 项权限默认全部关闭。可分别允许读取分组历史、新增、移动、置顶或取消置顶，以及读取和写入系统剪贴板。历史操作仅限授权分组中的文本，移动时两个分组都要授权。系统剪贴板不受分组限制，可能含敏感文本，写入会覆盖当前内容。退出 TrayClip 后需重新授权，Token 保留。"],
             ["OCR 需要联网吗？下载失败怎么办？", "在“设置 → 插件”中安装离线 OCR。引擎和模型独立下载，不增加主安装包中的推理运行库；准备完成后可离线识别。如果自动下载引擎失败，可在 OCR 弹窗点击“浏览器下载”，下载当前应用版本与设备平台对应的引擎 ZIP，再选择“导入引擎包”。浏览器下载仍访问 GitHub，不是镜像渠道；导入后仍需下载缺失的模型。"],
             ["支持哪些系统？", "项目支持 Windows、macOS 和 Linux。可下载的系统与处理器架构以 GitHub 当前公开发行包为准；快捷粘贴仅适用于 Windows。"],
             ["macOS 提示无法验证开发者，如何安装？", "打开 DMG 后，将 TrayClip.app 拖入 Applications（应用程序）。当前安装包使用临时签名，尚未经过 Apple Developer ID 签名和公证，首次打开可能被拦截。请先确认安装包来自 Heyiki/TrayClip 官方 GitHub Releases，再尝试打开，并到“系统设置 > 隐私与安全性”选择“仍要打开”。也可在终端逐行执行以下命令（假定应用已安装到 /Applications；其他位置请修改路径）：",
@@ -62,7 +69,7 @@ export const messages = {
     },
     en: {
         title: "TrayClip · A lightweight, local-first clipboard manager",
-        description: "TrayClip is a lightweight, open-source, local-first clipboard manager with text multi-selection, merged copying and offline image OCR. Search, group and pin clips on Windows, macOS and Linux.",
+        description: "TrayClip is an open-source, local-first clipboard manager for Windows, macOS and Linux. Search, group, pin and merge clips. Add offline OCR, LAN transfer or MCP.",
         skip: "Skip to content", home: "TrayClip home", openMenu: "Open navigation", closeMenu: "Close navigation", navigation: "Main navigation",
         features: "Features", preview: "Inside TrayClip", faq: "FAQ", download: "Download", downloadApp: "Download TrayClip", source: "View source",
         language: "Language", languageAuto: "Browser default", appearance: "Appearance", themeAuto: "System default", light: "Light", dark: "Dark",
@@ -76,13 +83,16 @@ export const messages = {
         featuresCopy: ["Find a recent link or organize reusable snippets.", "No scratch document required."],
         featureItems: [
             { name: "History & search", text: "Capture text, rich text, images and file paths automatically. Search by content or source app.", tag: "Clipboard history" },
+            { name: "Exclude apps", text: "Add an app in Settings or right-click a clip with an identified source to exclude that app. The rule takes effect immediately and keeps existing clips.", tag: "Capture exclusions" },
             { name: "Groups & pins", text: "Group clips by project or purpose. Pinned items stay out of automatic history cleanup.", tag: "Organization" },
             { name: "Quick access", text: "Open, select with arrow keys and copy with Enter. Ctrl+1–9 copies the first nine results; Ctrl+F searches. Use Command on macOS. Windows also supports quick paste.", tag: "Quick access" },
             { name: "Merge selected text", text: "Shift-select a range; Ctrl-click to add or remove clips, or Command-click on macOS. Use the floating toolbar or Enter to merge full text in list order with newlines. Text only, not images or files.", tag: "Combined copy" },
             { name: "Offline image OCR", text: "Extract text from clipboard images, then edit and copy it. Download the OCR engine and models on demand; once ready, recognition runs offline on your device without uploading images.", tag: "Offline OCR" },
+            { name: "LAN transfer", text: "Pair two computers on the same network. Right-click to send text or images, or drag in files to send. Incoming text and images go into history without replacing your clipboard.", tag: "Transfer plugin" },
             { name: "Backup & restore", text: "Export local records to a ZIP and restore them when needed. No account or cloud sync.", tag: "Local first" },
             { name: "Language & appearance", text: "Chinese and English interfaces, with light and dark themes for your desktop.", tag: "Appearance" },
             { name: "Optional translation & AI", text: "Translate, summarize or extract keywords on demand. AI uses your configured endpoint; selected text is sent to the service.", tag: "Optional AI" },
+            { name: "AI clients via MCP", text: "Ask your AI client to find notes in a shared group and save a summary there. Grant separate access to read the current clipboard or put a translation there, ready to paste.", tag: "MCP plugin" },
         ],
         demo: {
             title: "TrayClip interactive demo", badge: "Sample data", resetAction: "Reset demo",
@@ -106,7 +116,11 @@ export const messages = {
         faqEyebrow: "Before you install", faqHeading: "Common questions", ask: "Ask on GitHub",
         faqItems: [
             ["Do I need an account?", "No. Install TrayClip and start using local clipboard history, search, groups and pins."],
-            ["Does my clipboard get uploaded?", "Clipboard history is stored on your device, without cloud sync. OCR runs locally without uploading images. Online translation and AI features send the relevant text to the service you use. AI requests use your configured endpoint."],
+            ["Does my clipboard get uploaded?", "History stays on your device without cloud sync. Offline OCR never uploads images. LAN transfer sends only what you select to a paired device. Online translation and built-in AI features send relevant text to their respective services. MCP clients may also send text you share to cloud models."],
+            ["How do I install and update plugins?", "Open Settings → Plugins to install offline OCR, LAN transfer or the MCP server as needed. Update compatible plugins without reinstalling TrayClip. OCR and LAN transfer share an update check. MCP has its own update button. Turn off the MCP server and disconnect clients before updating or uninstalling it."],
+            ["How do I transfer clips between computers?", "Connect both computers to the same IPv4 network. Install and enable LAN transfer on each. Click the double arrow in the title bar and select a nearby device to pair. Check that both codes match before accepting. Once paired, either side can send without further confirmation. Files go to the receiving folder. Clipboard histories do not sync automatically."],
+            ["How do I connect an MCP client?", "In TrayClip v0.5.2 or later, install the server under Settings → Plugins → MCP server. Installation generates a token. Copy the client config before leaving the page. Choose permissions and any groups to share, enable the server, then add the config to a client that supports stdio. No port is required. If the config is lost or exposed, rotate the token to invalidate it immediately, then update and reconnect all clients."],
+            ["What can MCP access?", "MCP offers 10 tools with six permissions, all off by default. Grant history reads, creation, moving and pinning separately. History access is limited to text in shared groups. Moves require both groups to be shared. System clipboard reads and writes have their own permissions, independent of groups. Reads may expose sensitive text and writes replace the current contents. Quitting TrayClip clears permissions but keeps the token."],
             ["Does OCR need internet access? What if the download fails?", "Install Offline OCR under Settings → Plugins. The engine and models download separately, keeping inference libraries out of the main installer. Once ready, recognition works offline. If the engine download fails, choose Download in browser in the OCR dialog to get the engine ZIP pinned to your app version and platform, then choose Import engine. Browser downloads still use GitHub, not a mirror. Missing models must still be downloaded after importing the engine."],
             ["Which platforms are supported?", "TrayClip supports Windows, macOS and Linux. Available installers and architectures depend on the current public GitHub release. Quick paste is Windows-only."],
             ["How do I install on macOS if the developer cannot be verified?", "Open the DMG and drag TrayClip.app into Applications. Current builds are ad-hoc signed, without Apple Developer ID signing or notarization, so macOS may block the first launch. Verify that the installer came from the official Heyiki/TrayClip GitHub Releases, try opening it, then choose Open Anyway in System Settings > Privacy & Security. Alternatively, run these commands one at a time in Terminal (assuming the app is in /Applications; adjust the path if needed):",
