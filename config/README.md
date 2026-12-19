@@ -5,7 +5,7 @@ application's GitHub distribution repository:
 
 ```json
 {
-  "github_repository": "Heyiki/TrayClip"
+   "github_repository": "Heyiki/TrayClip"
 }
 ```
 
@@ -57,7 +57,7 @@ node -e "const c=require('node:crypto');const k=c.createPublicKey(require('node:
    Create the `plugin-release` **Environment** and put the full multiline PEM
    (including delimiters) in its **environment secret**
    `TRAYCLIP_PLUGIN_PRIVATE_KEY`. Do not use a repository-wide secret. Restrict
-   deployments to the default branch and protected `ocr-v*` / `transfer-v*` tags.
+   deployments to the default branch and protected `ocr-v*` / `transfer-v*` / `mcp-v*` tags.
    Restrict who can create those tags and edit workflows; use required reviewers
    if available. Approvals also apply to renewal runs. A restore needs the
    original key; GitHub Secrets is not the backup.
@@ -75,7 +75,7 @@ release workflow. Transfer updates require `--self-test`; the original 0.1.0
 binary is a baseline only. OCR updates must use the existing models. Both
 helpers must support host protocol 1.
 
-`Sign plugin indexes` runs on published `ocr-v*` / `transfer-v*` pre-releases.
+`Sign plugin indexes` runs on published `ocr-v*` / `transfer-v*` / `mcp-v*` pre-releases.
 It uses the default branch's `package.json` version as the minimum compatible
 host. The signing job reads only published assets and verifies the tag, hashes,
 prior signatures and key pair. It does not run downloaded binaries. Only the
@@ -91,6 +91,17 @@ Leave the tag empty to renew the current indexes. A monthly scheduled run also
 renews them before the 90-day expiry. Check for failed or pending approval runs.
 The first release creates the indexes; renewal never creates an empty index.
 
+### MCP release
+
+Merge the workflows into the default branch before running **Release MCP Server**.
+Review the `mcp-v0.1.0` draft (`mcp-engine.json` and four `trayclip-mcp-*.bin`
+assets), publish as a pre-release, and verify the signing workflow commits
+`config/plugins/mcp-<target>.json` for all four targets before releasing the app.
+The separate index keeps 0.5.1 clients from parsing an unknown plugin type.
+Only the signed index is used for MCP installation and updates (minimum host
+0.5.2). The helper uses the per-user local app data `mcp` directory and a
+loopback-only session started by the main window. No key belongs in client config.
+
 ### Local fallback on a trusted personal device
 
 Download the reviewed original release assets into a clean directory. Transfer
@@ -101,6 +112,8 @@ branch run only the command for the changed plugin (replace paths and minimum):
 ```sh
 node scripts/sign-plugin.mjs /private/signing.pem transfer 0.5.0 /reviewed/transfer
 node scripts/sign-plugin.mjs /private/signing.pem ocr 0.5.0 /reviewed/ocr
+node scripts/sign-plugin.mjs /private/signing.pem mcp 0.5.2 /reviewed/mcp
+node scripts/sign-plugin.mjs /private/signing.pem renew-mcp
 node scripts/sign-plugin.mjs /private/signing.pem renew
 ```
 

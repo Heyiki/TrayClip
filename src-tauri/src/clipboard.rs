@@ -317,7 +317,15 @@ fn write_clipboard_with_clipboard(record: &ClipRecord, clipboard: &mut Clipboard
     Ok(())
 }
 
-fn classify_text(text: &str) -> (ClipContentType, Option<String>, Vec<String>) {
+pub(crate) fn read_plain_text(clipboard: &mut Clipboard) -> anyhow::Result<String> {
+    #[cfg(target_os = "windows")]
+    anyhow::ensure!(read_windows_file_paths()?.is_none(), "Not text");
+    let text = clipboard.get_text()?;
+    anyhow::ensure!(text.len() <= 1024 * 1024 && !text.trim().is_empty(), "Unavailable text");
+    classify_text(&text).1.context("Not text")
+}
+
+pub(crate) fn classify_text(text: &str) -> (ClipContentType, Option<String>, Vec<String>) {
     let lines: Vec<String> = text
         .lines()
         .map(str::trim)

@@ -11,6 +11,7 @@ mod monitor;
 mod ocr;
 mod transfer;
 mod plugins;
+mod mcp;
 mod paths;
 mod placement;
 mod qr;
@@ -476,6 +477,7 @@ fn main() {
             }
             app.manage(state);
             app.manage(transfer::Service::default());
+            app.manage(mcp::Service::default());
             #[cfg(target_os = "windows")]
             {
                 let state = app.state::<AppState>();
@@ -592,6 +594,7 @@ fn main() {
             commands::hide_window,
             commands::quit_app,
             transfer::transfer_action,
+            mcp::mcp_action,
             plugins::check_plugin_updates,
             plugins::update_plugin,
             commands::check_update,

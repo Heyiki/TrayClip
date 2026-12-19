@@ -107,6 +107,18 @@ Run `npm run build` before `cargo test --locked --manifest-path src-tauri/Cargo.
 
 Open **Settings → Plugins** to see installation status, download size and disk usage. Install **Offline OCR** and its models to show **Recognize text** when you right-click a single supported image. Download the engine or import the matching ZIP. Missing models still require an internet connection. Recognition runs locally. Uninstalling removes the engine, models and menu entry while keeping your images.
 
+### MCP server (stdio only)
+
+In **Settings → Plugins → MCP server**, find and install a release, then copy the client configuration before leaving this page and merge `mcpServers.trayclip` into a stdio client's settings. Choose permissions and any groups to share, then enable access before connecting. Hiding to the tray keeps access active. Quitting clears permissions; grant access again on restart.
+
+Installation generates a random token in `env.TRAYCLIP_MCP_TOKEN`. Keep the config private. TrayClip stores only a digest across restarts and updates. If lost or exposed, use **Rotate token** to revoke it immediately. Copy the new config, update all clients and reconnect. Uninstalling removes the credential.
+
+Permissions default to off. Local clients with a valid token share the current grants and may send results to cloud models. Disable access and disconnect clients before updating or uninstalling.
+
+- History reads: `list_groups`, `list_clips`, `search_clips`, `get_clip` and `get_clips` access text only in shared groups. List and search support `group_id` and `pinned` filters, returning 20 items by default (50 maximum) with 240-character previews. Full text is limited to 1 MiB per request. A batch accepts up to 20 IDs and fails if any item is unavailable.
+- History changes: `create_clip`, `move_clip` and `pin_clip` require separate grants. Creating a clip preserves duplicates and fails when history is full. Moves require both groups to be shared.
+- System clipboard: `get_clipboard` and `set_clipboard` require separate grants independent of groups. Reads may expose sensitive text. Writes replace the contents without pasting. Writes and new clips accept up to 32,768 characters.
+
 ### LAN transfer
 
 Install and enable the extension under **Settings → Plugins → LAN transfer** on both computers on the same IPv4 LAN. Open **Transfer** using the arrows in the title bar and click **Pair** next to a nearby device. Compare the codes on both screens and accept on the other computer only if they match. You can decline the request or let it expire after 60 seconds. Once paired, either computer can send items without further prompts. Discovery uses UDP broadcast on port 43862 and transfers use encrypted TCP. Disabling the plugin stops the listener and hides both transfer shortcuts.

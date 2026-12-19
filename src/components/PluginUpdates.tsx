@@ -37,8 +37,8 @@ export function PluginUpdates({ ocr, transfer }: { ocr: ReturnType<typeof useOcr
     return <section className="space-y-1 text-xs">
         <div className="flex items-center justify-between gap-2">
             <span className="text-muted-foreground">{available?.length === 0
-                ? (en ? 'Installed plugins are up to date' : '已安装插件均为最新兼容版本')
-                : (en ? 'Installed plugins' : '已安装插件')}</span>
+                ? (en ? 'OCR / LAN transfer: up to date' : 'OCR / 互传暂无更新')
+                : (en ? 'OCR / LAN transfer' : 'OCR / 局域网互传')}</span>
             <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void run()}>
                 {busy === 'check' ? (en ? 'Checking…' : '检查中…') : (en ? 'Check for updates' : '检查更新')}
             </Button>

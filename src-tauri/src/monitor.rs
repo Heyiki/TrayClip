@@ -129,6 +129,11 @@ impl<R: Runtime> ClipboardHandler for Monitor<R> {
         let Ok((signature, mut clip)) = capture.persist(&state.paths) else {
             return CallbackResult::Next;
         };
+        // Never archive a copied MCP credential or the client config containing it.
+        if clip.plain_text.as_deref().is_some_and(crate::mcp::contains_token) {
+            *state.last_clip_signature.lock() = Some(signature);
+            return CallbackResult::Next;
+        }
         if let Some(source) = source {
             clip.source_app = source.name.clone();
             clip.source_identity = Some(source);

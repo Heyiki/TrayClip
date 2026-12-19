@@ -50,3 +50,17 @@ for (const target of Object.keys(assets)) {
     assert.equal(index.revision, 4);
     assert.deepEqual(index.releases.map(item => item.plugin), ['transfer', 'ocr']);
 }
+// Older hosts reject unknown plugin names, so MCP must never enter their shared index.
+for (const target of Object.keys(assets)) writeFileSync(join(dir, `trayclip-mcp-${target}.bin`), target);
+writeFileSync(join(dir, 'mcp-engine.json'), JSON.stringify({version: '0.1.0', release_tag: 'mcp-v0.1.0', assets}));
+process.env.ENGINE_TAG = 'mcp-v0.1.0';
+process.argv[3] = 'mcp';
+process.argv[4] = '0.5.2';
+await import('./sign-plugin.mjs?mcp');
+process.argv[3] = 'renew-mcp';
+await import('./sign-plugin.mjs?renew-mcp');
+for (const target of Object.keys(assets)) {
+    const readIndex = name => JSON.parse(JSON.parse(readFileSync(join(dir, name))).payload);
+    assert.equal(readIndex(`mcp-${target}.json`).revision, 2);
+    assert.equal(readIndex(`${target}.json`).revision, 4);
+}

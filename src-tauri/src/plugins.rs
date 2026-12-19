@@ -18,6 +18,7 @@ static JOB: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub enum Plugin {
     Ocr,
     Transfer,
+    Mcp,
 }
 
 #[derive(Deserialize)]
@@ -138,7 +139,7 @@ fn installed(root: &Path, plugin: Plugin, public_key: &str) -> Option<Release> {
         && stable(&item.min_app).ok()? <= Version::parse(env!("CARGO_PKG_VERSION")).ok()?)
     .then_some(item)
 }
-fn persist(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn persist(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
@@ -163,17 +164,18 @@ fn activate(root: &Path, version: &str, raw: &[u8]) -> Result<()> {
 fn candidate(index: &Index, root: &Path, plugin: Plugin) -> Result<Option<Release>> {
     let current = match plugin {
         Plugin::Ocr => ocr::current_version(&root.join("ocr")),
+        Plugin::Mcp => bail!("Use the MCP index"),
         Plugin::Transfer => transfer::current_version(&root.join("transfer")),
     };
     index.best(plugin, current.as_deref().unwrap_or("0.0.0"))
 }
-async fn check(root: &Path) -> Result<Vec<Update>> {
+async fn fetch(path: &Path, prefix: &str) -> Result<(Index, Vec<u8>)> {
     let key = key()?;
     let mut response = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()?
         .get(format!(
-            "https://raw.githubusercontent.com/{REPO}/HEAD/config/plugins/{TARGET}.json"
+            "https://raw.githubusercontent.com/{REPO}/HEAD/config/plugins/{prefix}{TARGET}.json"
         ))
         .send()
         .await?
@@ -184,12 +186,20 @@ async fn check(root: &Path) -> Result<Vec<Update>> {
         raw.extend_from_slice(&chunk);
     }
     let index = verify(&raw, key)?;
-    let path = root.join(CACHE);
     index.fresh(if path.try_exists()? {
         verify(&read_index(&path)?, key)?.revision
     } else {
         1
     })?;
+    persist(path, &raw)?;
+    Ok((index, raw))
+}
+pub async fn mcp_release(root: &Path, current: &str) -> Result<Option<(Release, Vec<u8>)>> {
+    let (index, raw) = fetch(&root.join(CACHE), "mcp-").await?;
+    Ok(index.best(Plugin::Mcp, current)?.map(|item| (item, raw)))
+}
+async fn check(root: &Path) -> Result<Vec<Update>> {
+    let (index, _) = fetch(&root.join(CACHE), "").await?;
     let mut updates = vec![];
     for plugin in [Plugin::Ocr, Plugin::Transfer] {
         if let Some(item) = candidate(&index, root, plugin)? {
@@ -199,7 +209,6 @@ async fn check(root: &Path) -> Result<Vec<Update>> {
             });
         }
     }
-    persist(&path, &raw)?;
     Ok(updates)
 }
 #[tauri::command]
@@ -244,6 +253,7 @@ pub async fn update_plugin(
         })
         .await
         .map_err(|e| e.to_string())?,
+        Plugin::Mcp => return Err("Use the MCP index".into()),
         Plugin::Transfer => transfer::update(&root.join("transfer"), &service, item, raw).await,
     }
     .map_err(|e| format!("{e:#}"))
@@ -324,12 +334,22 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         let key = String::from_utf8(output.stdout).unwrap();
-        let key = key.trim().strip_prefix("TRAYCLIP_PLUGIN_PUBLIC_KEY=").unwrap();
+        let key = key
+            .trim()
+            .strip_prefix("TRAYCLIP_PLUGIN_PUBLIC_KEY=")
+            .unwrap();
         let raw = read_index(&dir.path().join(format!("{TARGET}.json"))).unwrap();
         let index = verify(&raw, &key).unwrap();
         index.fresh(1).unwrap();
         let item = index.best(Plugin::Transfer, "0.1.0").unwrap().unwrap();
         assert_eq!(item.version, "1.2.3");
+        let mcp = read_index(&dir.path().join(format!("mcp-{TARGET}.json"))).unwrap();
+        let signed = verify(&mcp, key).unwrap();
+        assert_eq!(
+            signed.best(Plugin::Mcp, "0.0.0").unwrap().unwrap().version,
+            "0.1.0"
+        );
+        assert!(index.best(Plugin::Mcp, "0.0.0").unwrap().is_none());
         activate(dir.path(), &item.version, &raw).unwrap();
         assert_eq!(
             installed(dir.path(), Plugin::Transfer, &key).unwrap().asset["size"],
@@ -405,5 +425,38 @@ mod tests {
         assert!(installed(dir.path(), Plugin::Transfer, &key).is_none());
         activate(dir.path(), "2.0.0", &raw).unwrap();
         assert!(installed(dir.path(), Plugin::Ocr, &key).is_none());
+    }
+}
+
+pub fn self_test(path: &Path, size: u64) -> Result<()> {
+    use std::{
+        process::{Command, Stdio},
+        thread,
+    };
+    ensure!(path.metadata()?.len() == size, "Invalid package size");
+    let mut cmd = Command::new(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
+        .arg("--self-test")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(exit) = child.try_wait()? {
+            ensure!(exit.success(), "Plugin self-test failed");
+            return Ok(());
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("Plugin self-test timeout");
+        }
+        thread::sleep(Duration::from_millis(20));
     }
 }

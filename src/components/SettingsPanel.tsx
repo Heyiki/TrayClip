@@ -20,6 +20,7 @@ import { isWindows } from "@/lib/platform";
 import { TransferSettings } from "./TransferPanel";
 import { OcrSettings } from "./OcrSettings";
 import { PluginUpdates } from "./PluginUpdates";
+import { McpSettings } from "./McpSettings";
 import type { useOcrPlugin } from "@/hooks/useOcrPlugin";
 import type { Transfer } from "@/hooks/useTransfer";
 
@@ -265,6 +266,7 @@ export function SettingsPanel({
           <PluginUpdates ocr={ocr} transfer={transfer} />
           <OcrSettings ocr={ocr} />
           {transfer && <TransferSettings transfer={transfer} />}
+          <McpSettings />
         </Tabs.Content>
 
         <Tabs.Content value="data" className={panelClass}>

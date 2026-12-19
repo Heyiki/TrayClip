@@ -25,7 +25,7 @@ jobs:
   sign:
     if: >-
       (github.event_name == 'release' && github.event.release.prerelease &&
-      (startsWith(github.event.release.tag_name, 'ocr-v') || startsWith(github.event.release.tag_name, 'transfer-v'))) ||
+      (startsWith(github.event.release.tag_name, 'ocr-v') || startsWith(github.event.release.tag_name, 'transfer-v') || startsWith(github.event.release.tag_name, 'mcp-v'))) ||
       (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch') ||
       (github.event_name == 'schedule' && vars.TRAYCLIP_PLUGIN_PUBLIC_KEY != '')
     runs-on: ubuntu-22.04
@@ -52,13 +52,13 @@ jobs:
             echo 'PLUGIN=renew' >> "$GITHUB_ENV"
             exit 0
           fi
-          [[ "$ENGINE_TAG" =~ ^(ocr|transfer)-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$ENGINE_TAG" =~ ^(ocr|transfer|mcp)-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           plugin="${BASH_REMATCH[1]}"
           [[ "$(gh release view "$ENGINE_TAG" --json isDraft,isPrerelease --jq '.isPrerelease and (.isDraft | not)')" == true ]]
           if [[ "$plugin" == ocr ]]; then
             gh release download "$ENGINE_TAG" -D assets -p 'ocr-engine-*.json' -p 'trayclip-ocr-*.zip'
           else
-            gh release download "$ENGINE_TAG" -D assets -p transfer-engine.json -p 'trayclip-transfer-*.bin'
+            gh release download "$ENGINE_TAG" -D assets -p "$plugin-engine.json" -p "trayclip-$plugin-*.bin"
           fi
           minimum="${MINIMUM:-$(node -p "require('./package.json').version")}"
           [[ "$minimum" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -69,7 +69,17 @@ jobs:
         env:
           TRAYCLIP_PLUGIN_PRIVATE_KEY: ${{ secrets.TRAYCLIP_PLUGIN_PRIVATE_KEY }}
           TRAYCLIP_PLUGIN_PUBLIC_KEY: ${{ vars.TRAYCLIP_PLUGIN_PUBLIC_KEY }}
-        run: node scripts/sign-plugin.mjs --env "$PLUGIN" "$MIN_APP" assets
+        run: |
+          if [[ "$PLUGIN" == renew ]]; then
+            if [[ -f config/plugins/x86_64-pc-windows-msvc.json ]]; then
+              node scripts/sign-plugin.mjs --env renew
+            fi
+            if compgen -G 'config/plugins/mcp-*.json' >/dev/null; then
+              node scripts/sign-plugin.mjs --env renew-mcp
+            fi
+          else
+            node scripts/sign-plugin.mjs --env "$PLUGIN" "$MIN_APP" assets
+          fi
       - uses: actions/upload-artifact@v4
         if: env.PLUGIN != ''
         with:

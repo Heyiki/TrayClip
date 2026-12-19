@@ -181,41 +181,12 @@ pub async fn update(
         let _job = _job;
         let result =
             plugins::activate_after_test(path.parent().unwrap(), &item.version, &raw, || {
-                self_test(&path, size)
+                plugins::self_test(&path, size)
             });
         let _ = fs::remove_file(if result.is_ok() { old.path } else { path });
         result
     })
     .await?
-}
-
-fn self_test(path: &Path, size: u64) -> Result<()> {
-    ensure!(path.metadata()?.len() == size, "Invalid package size");
-    let mut cmd = Command::new(path);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let mut child = cmd
-        .arg("--self-test")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let start = std::time::Instant::now();
-    loop {
-        if let Some(exit) = child.try_wait()? {
-            ensure!(exit.success(), "Transfer self-test failed");
-            return Ok(());
-        }
-        if start.elapsed() > Duration::from_secs(10) {
-            let _ = child.kill();
-            let _ = child.wait();
-            anyhow::bail!("Transfer self-test timeout");
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
 }
 
 async fn install(exe: &Path, source: Option<PathBuf>, hash: &str, tag: Option<&str>) -> Result<()> {

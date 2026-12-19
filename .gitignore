@@ -9,6 +9,7 @@ website/qa/
 src-tauri/target/
 src-tauri/ocr-engine/target/
 src-tauri/transfer-engine/target/
+src-tauri/mcp-server/target/
 scripts/**/__pycache__/
 
 # IDE
