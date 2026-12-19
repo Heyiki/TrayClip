@@ -2,6 +2,7 @@
 node_modules/
 
 # Build output
+.trayclip-keys/
 dist/
 dist-website/
 website/qa/

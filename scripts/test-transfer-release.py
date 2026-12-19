@@ -38,8 +38,7 @@ class ReleaseTest(unittest.TestCase):
                 self.command("prepare")
         self.version.return_value = "0.1.1"
         self.assertEqual(self.command("prepare"), "transfer-v0.1.1")
-        with self.assertRaises(ValueError):
-            self.command("check")
+        self.command("check")  # App releases still use the reviewed 0.1.0 baseline.
 
     def test_invalid_pin(self):
         self.command("manifest")
@@ -50,6 +49,7 @@ class ReleaseTest(unittest.TestCase):
 
     def test_reuse_requires_published_unchanged_binary(self):
         self.command("manifest")
+        self.version.return_value = "0.1.1"
         target = release.TARGETS[0]
         binary = Path(f"trayclip-transfer-{target}.bin")
         env = Path("env")

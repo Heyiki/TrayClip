@@ -56,9 +56,11 @@ def verify(path, pin, target):
 
 def main():
     command = sys.argv[1]
-    current = version()
-    tag = f"transfer-v{current}"
     pin = json.loads(PIN.read_text(encoding="utf-8"))
+    current = pin["version"] if command in ("check", "reuse") else version()
+    if not re.fullmatch(r"\d+\.\d+\.\d+", current):
+        raise ValueError("Invalid transfer baseline")
+    tag = f"transfer-v{current}"
     if command == "prepare":
         initial = current == "0.1.0" and pin == {"version": current, "release_tag": tag, "assets": {}}
         if not initial and tuple(map(int, current.split("."))) <= tuple(map(int, pin["version"].split("."))):

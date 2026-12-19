@@ -2,6 +2,7 @@ use crate::{
     app_state::AppState,
     clipboard, db, managed_images,
     models::{ClipContentType, NewClipRecord},
+    plugins::{self, Plugin},
 };
 use anyhow::{ensure, Context, Result};
 use parking_lot::Mutex;
@@ -117,7 +118,107 @@ fn verified(path: &Path, hash: &str) -> Result<bool> {
     }
     Ok(format!("{:x}", Sha256::digest(fs::read(path)?)) == hash)
 }
-async fn install(exe: &Path, source: Option<PathBuf>, hash: &str) -> Result<()> {
+fn binary(root: &Path, suffix: &str) -> PathBuf {
+    root.join(format!(
+        "trayclip-transfer{suffix}{}",
+        std::env::consts::EXE_SUFFIX
+    ))
+}
+
+struct Engine {
+    path: PathBuf,
+    version: Option<String>,
+    hash: Option<String>,
+    size: Option<u64>,
+    tag: Option<String>,
+}
+fn current(root: &Path) -> Engine {
+    let version = option_env!("TRAYCLIP_TRANSFER_VERSION");
+    if let Some(item) = plugins::active(root, Plugin::Transfer) {
+        return Engine {
+            path: binary(root, &format!("-{}", item.version)),
+            hash: item.asset["sha256"].as_str().map(String::from),
+            size: item.asset["size"].as_u64(),
+            tag: Some(format!("transfer-v{}", item.version)),
+            version: Some(item.version),
+        };
+    }
+    Engine {
+        path: binary(root, ""),
+        version: version.map(String::from),
+        hash: HASH.map(String::from),
+        size: option_env!("TRAYCLIP_TRANSFER_BYTES").and_then(|s| s.parse().ok()),
+        tag: option_env!("TRAYCLIP_TRANSFER_TAG").map(String::from),
+    }
+}
+pub fn current_version(root: &Path) -> Option<String> {
+    current(root).version
+}
+
+static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub async fn update(
+    root: &Path,
+    service: &Service,
+    item: plugins::Release,
+    raw: Vec<u8>,
+) -> Result<()> {
+    let _job = INSTALL.try_lock().context("Transfer busy")?;
+    ensure!(service.0.lock().is_none(), "Stop transfer first");
+    let old = current(root);
+    ensure!(
+        verified(&old.path, old.hash.as_deref().context("Missing engine")?)?,
+        "Install transfer first"
+    );
+    let path = binary(root, &format!("-{}", item.version));
+    ensure!(old.path != path, "Already installed");
+    let hash = item.asset["sha256"].as_str().context("Missing digest")?;
+    let size = item.asset["size"].as_u64().context("Missing size")?;
+    ensure!((1..=LIMIT).contains(&size), "Invalid package size");
+    let tag = format!("transfer-v{}", item.version);
+    install(&path, None, hash, Some(&tag)).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _job = _job;
+        let result =
+            plugins::activate_after_test(path.parent().unwrap(), &item.version, &raw, || {
+                self_test(&path, size)
+            });
+        let _ = fs::remove_file(if result.is_ok() { old.path } else { path });
+        result
+    })
+    .await?
+}
+
+fn self_test(path: &Path, size: u64) -> Result<()> {
+    ensure!(path.metadata()?.len() == size, "Invalid package size");
+    let mut cmd = Command::new(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
+        .arg("--self-test")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(exit) = child.try_wait()? {
+            ensure!(exit.success(), "Transfer self-test failed");
+            return Ok(());
+        }
+        if start.elapsed() > Duration::from_secs(10) {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("Transfer self-test timeout");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+async fn install(exe: &Path, source: Option<PathBuf>, hash: &str, tag: Option<&str>) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(exe.parent().unwrap())?;
     if let Some(source) = source {
         ensure!(
@@ -129,22 +230,14 @@ async fn install(exe: &Path, source: Option<PathBuf>, hash: &str) -> Result<()> 
         let url = format!(
             "https://github.com/{}/releases/download/{}/trayclip-transfer-{}.bin",
             env!("TRAYCLIP_GITHUB_REPOSITORY"),
-            option_env!("TRAYCLIP_TRANSFER_TAG").context("No download configured")?,
+            tag.context("No download configured")?,
             env!("TRAYCLIP_TARGET")
         );
-        let mut response = reqwest::Client::builder()
+        let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(90))
-            .build()?
-            .get(url)
-            .send()
-            .await?
-            .error_for_status()?;
-        let mut size = 0;
-        while let Some(chunk) = response.chunk().await? {
-            size += chunk.len() as u64;
-            ensure!(size <= LIMIT, "Invalid package");
-            tmp.write_all(&chunk)?;
-        }
+            .build()?;
+        let (_sender, mut cancel) = tokio::sync::watch::channel(false);
+        plugins::download(&client, &url, &mut tmp, hash, LIMIT, |_, _| {}, &mut cancel).await?;
     }
     tmp.flush()?;
     ensure!(verified(tmp.path(), hash)?, "SHA-256 mismatch");
@@ -467,12 +560,20 @@ pub async fn transfer_action(
 async fn run(app: AppHandle, action: Action) -> Result<Value> {
     let state = app.state::<AppState>();
     let root = state.paths.db_path.parent().unwrap().join("transfer");
-    let exe = root.join(format!("trayclip-transfer{}", std::env::consts::EXE_SUFFIX));
+    let _job = INSTALL.try_lock().context("Transfer busy")?;
+    let mut engine = current(&root);
+    let exe = engine.path.clone();
     let service = app.state::<Service>();
     if let Action::Install { source } = &action {
         ensure!(service.0.lock().is_none(), "Stop transfer first");
         fs::create_dir_all(&root)?;
-        install(&exe, source.clone(), HASH.context("No compatible engine")?).await?;
+        install(
+            &exe,
+            source.clone(),
+            engine.hash.as_deref().context("No compatible engine")?,
+            engine.tag.as_deref(),
+        )
+        .await?;
     }
     let mut slot = service.0.lock();
     match action {
@@ -536,17 +637,24 @@ async fn run(app: AppHandle, action: Action) -> Result<Value> {
         _ => {}
     }
     let mut config = Config::load(&app, &root)?;
-    let mut installed = HASH.is_some() && verified(&exe, HASH.unwrap_or_default())?;
+    let mut installed =
+        engine.hash.is_some() && verified(&exe, engine.hash.as_deref().unwrap_or_default())?;
     match action {
         Action::Init => {}
         Action::Uninstall => {
             stop(&mut slot);
-            for path in [&exe, &root.join("identity"), &root.join("config.json")] {
+            for path in [
+                &exe,
+                &root.join(plugins::ACTIVE),
+                &root.join("identity"),
+                &root.join("config.json"),
+            ] {
                 if path.is_file() {
                     fs::remove_file(path)?;
                 }
             }
             installed = false;
+            engine = current(&root);
             config = Config::load(&app, &root)?;
         }
         _ => {
@@ -585,12 +693,12 @@ async fn run(app: AppHandle, action: Action) -> Result<Value> {
         });
     }
     Ok(
-        json!({"installed":installed,"available":HASH.is_some(),"download":option_env!("TRAYCLIP_TRANSFER_TAG").is_some(),
-            "version":option_env!("TRAYCLIP_TRANSFER_VERSION"),
+        json!({"installed":installed,"available":engine.hash.is_some(),"download":engine.tag.is_some(),
+            "version":engine.version,
             "config":{"name":config.name,"dir":config.dir,"trusted":config.trusted,"enabled":config.enabled},
             "running":slot.is_some(),"present":exe.exists(),
             "installedBytes":exe.metadata().map(|m|m.len()).unwrap_or_default(),
-            "downloadBytes":option_env!("TRAYCLIP_TRANSFER_BYTES").and_then(|s|s.parse::<u64>().ok()),
+            "downloadBytes":engine.size,
             "pairing":slot.as_ref().and_then(|engine|engine.pairing.as_ref()),
             "deviceId":slot.as_ref().and_then(|engine|engine.device_id.as_deref())}),
     )
@@ -659,11 +767,11 @@ mod tests {
         fs::write(&asset, b"new").unwrap();
         let hash = format!("{:x}", Sha256::digest(b"new"));
         tauri::async_runtime::block_on(async {
-            assert!(install(&exe, Some(asset.clone()), "incorrect")
+            assert!(install(&exe, Some(asset.clone()), "incorrect", None)
                 .await
                 .is_err());
             assert_eq!(fs::read(&exe).unwrap(), b"old");
-            install(&exe, Some(asset), &hash).await.unwrap();
+            install(&exe, Some(asset), &hash, None).await.unwrap();
         });
         assert!(verified(&exe, &hash).unwrap());
         fs::write(&exe, b"modified").unwrap();

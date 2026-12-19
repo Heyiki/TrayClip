@@ -249,6 +249,9 @@ fn local_network(addr: SocketAddr) -> bool {
     matches!(addr.ip(), std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_link_local() || ip.is_loopback())
 }
 fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--self-test") {
+        return Ok(());
+    }
     let mut lines = io::stdin().lock().lines();
     let mut config: Config = serde_json::from_str(
         &lines

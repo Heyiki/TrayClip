@@ -10,6 +10,7 @@ mod models;
 mod monitor;
 mod ocr;
 mod transfer;
+mod plugins;
 mod paths;
 mod placement;
 mod qr;
@@ -591,6 +592,8 @@ fn main() {
             commands::hide_window,
             commands::quit_app,
             transfer::transfer_action,
+            plugins::check_plugin_updates,
+            plugins::update_plugin,
             commands::check_update,
             commands::unregister_all_shortcuts,
             commands::reload_global_shortcuts,

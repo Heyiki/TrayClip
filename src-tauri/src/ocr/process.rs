@@ -15,6 +15,19 @@ impl Drop for Reap {
     }
 }
 
+pub fn self_test(path: &Path) -> anyhow::Result<()> {
+    let mut command = Command::new(path);
+    command.arg("--self-test").current_dir(path.parent().unwrap());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let name = exchange(command, b"", Duration::from_secs(10), 1024, 1024)?;
+    anyhow::ensure!(name == "trayclip-ocr", "Unexpected OCR engine");
+    Ok(())
+}
+
 pub fn run_engine(path: &Path, request: &Request) -> anyhow::Result<String> {
     if !path.is_absolute() { bail!("OCR engine path must be absolute"); }
     let input = serde_json::to_vec(request)?;

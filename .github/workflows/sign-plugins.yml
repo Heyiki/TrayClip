@@ -1,0 +1,107 @@
+name: Sign plugin indexes
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published plugin tag (leave blank to renew existing indexes)
+        type: string
+      minimum:
+        description: Minimum supported app version (optional override)
+        type: string
+  schedule:
+    - cron: '17 4 1 * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-index
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    if: >-
+      (github.event_name == 'release' && github.event.release.prerelease &&
+      (startsWith(github.event.release.tag_name, 'ocr-v') || startsWith(github.event.release.tag_name, 'transfer-v'))) ||
+      (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch') ||
+      (github.event_name == 'schedule' && vars.TRAYCLIP_PLUGIN_PUBLIC_KEY != '')
+    runs-on: ubuntu-22.04
+    environment: plugin-release
+    env:
+      ENGINE_TAG: ${{ github.event.release.tag_name || inputs.tag || '' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Check source and fetch published assets without executing them
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MINIMUM: ${{ inputs.minimum }}
+        run: |
+          set -euo pipefail
+          [[ "$(python3 scripts/distribution.py)" == "$GITHUB_REPOSITORY" ]]
+          if [[ -z "$ENGINE_TAG" ]]; then
+            [[ -d config/plugins ]] || exit 0
+            echo 'PLUGIN=renew' >> "$GITHUB_ENV"
+            exit 0
+          fi
+          [[ "$ENGINE_TAG" =~ ^(ocr|transfer)-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          plugin="${BASH_REMATCH[1]}"
+          [[ "$(gh release view "$ENGINE_TAG" --json isDraft,isPrerelease --jq '.isPrerelease and (.isDraft | not)')" == true ]]
+          if [[ "$plugin" == ocr ]]; then
+            gh release download "$ENGINE_TAG" -D assets -p 'ocr-engine-*.json' -p 'trayclip-ocr-*.zip'
+          else
+            gh release download "$ENGINE_TAG" -D assets -p transfer-engine.json -p 'trayclip-transfer-*.bin'
+          fi
+          minimum="${MINIMUM:-$(node -p "require('./package.json').version")}"
+          [[ "$minimum" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "MIN_APP=$minimum" >> "$GITHUB_ENV"
+          echo "PLUGIN=$plugin" >> "$GITHUB_ENV"
+      - name: Verify and sign all platforms in memory
+        if: env.PLUGIN != ''
+        env:
+          TRAYCLIP_PLUGIN_PRIVATE_KEY: ${{ secrets.TRAYCLIP_PLUGIN_PRIVATE_KEY }}
+          TRAYCLIP_PLUGIN_PUBLIC_KEY: ${{ vars.TRAYCLIP_PLUGIN_PUBLIC_KEY }}
+        run: node scripts/sign-plugin.mjs --env "$PLUGIN" "$MIN_APP" assets
+      - uses: actions/upload-artifact@v4
+        if: env.PLUGIN != ''
+        with:
+          name: signed-indexes
+          path: config/plugins/*.json
+          if-no-files-found: error
+      - id: base
+        if: env.PLUGIN != ''
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+    outputs:
+      sha: ${{ steps.base.outputs.sha }}
+
+  publish:
+    needs: sign
+    if: needs.sign.outputs.sha != ''
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.sign.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-indexes
+          path: config/plugins
+      - name: Publish signed indexes without overwriting newer commits
+        env:
+          BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- config/plugins/*.json
+          git commit -m 'Update signed plugin indexes'
+          git push origin "HEAD:refs/heads/$BRANCH"

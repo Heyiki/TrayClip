@@ -39,6 +39,8 @@ jobs:
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "TrayClip $GITHUB_REF_NAME" --notes "See the assets below to download and install."
 
   build:
+    env:
+      TRAYCLIP_PLUGIN_PUBLIC_KEY: ${{ vars.TRAYCLIP_PLUGIN_PUBLIC_KEY }}
     needs: prepare-release
     if: needs.prepare-release.outputs.publish == 'true'
     strategy:

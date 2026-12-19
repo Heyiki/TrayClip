@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tomllib
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -57,8 +56,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     pin = json.loads((ROOT / "config/ocr-engine.json").read_text(encoding="utf-8"))
-    version = tomllib.loads((ROOT / "src-tauri/ocr-engine/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
-    if version != pin["version"] or args.target not in pin["manifests"]:
+    version = pin["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version) or args.target not in pin["manifests"]:
         raise ValueError("Pin the published engine version and all target manifests before releasing the app")
     repository = load_repository()
     args.output.mkdir(parents=True, exist_ok=True)

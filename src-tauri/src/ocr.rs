@@ -1,16 +1,16 @@
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{bail, Context};
 use parking_lot::Mutex;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use tauri::{Manager, State};
 use tauri::ipc::Channel;
 use tokio::sync::watch;
 
 use crate::{app_state::AppState, db, models::ClipContentType};
+
+use crate::plugins::{self, Plugin};
 
 mod protocol;
 mod engine;
@@ -18,7 +18,7 @@ mod process;
 
 static OCR_JOB: Mutex<()> = Mutex::new(());
 static OCR_CANCEL: Mutex<Option<watch::Sender<bool>>> = Mutex::new(None);
-const CANCELLED: &str = "OCR download cancelled";
+use plugins::CANCELLED;
 
 struct InstallCancellation;
 
@@ -143,46 +143,13 @@ fn download_file(
     progress: &dyn Fn(Progress),
     cancel: &mut watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
-    tauri::async_runtime::block_on(async {
-        if *cancel.borrow() { bail!(CANCELLED); }
-        let name = destination.file_name().context("Missing download filename")?.to_string_lossy().into_owned();
-        let mut report = Progress { phase, name, downloaded: 0, total: None };
-        progress(report.clone());
-        let mut response = tokio::select! {
-            biased;
-            _ = cancel.changed() => bail!(CANCELLED),
-            response = client.get(url).send() => response?.error_for_status()?,
-        };
-        if response.content_length().is_some_and(|length| length > limit) {
-            bail!("OCR download exceeds size limit");
-        }
-        let mut staged = tempfile::NamedTempFile::new_in(destination.parent().context("Missing model directory")?)?;
-        report.total = response.content_length();
-        progress(report.clone());
-        let mut hash = Sha256::new();
-        let mut last_report = std::time::Instant::now();
-        loop {
-            let chunk = tokio::select! {
-                biased;
-                _ = cancel.changed() => bail!(CANCELLED),
-                chunk = response.chunk() => chunk?,
-            };
-            let Some(chunk) = chunk else { break };
-            report.downloaded += chunk.len() as u64;
-            if report.downloaded > limit { bail!("OCR download exceeds size limit"); }
-            staged.write_all(&chunk)?;
-            hash.update(&chunk);
-            if last_report.elapsed() >= Duration::from_millis(100) {
-                progress(report.clone());
-                last_report = std::time::Instant::now();
-            }
-        }
-        staged.flush()?;
-        if format!("{:x}", hash.finalize()) != sha256 { bail!("OCR download failed SHA-256 verification"); }
-        staged.persist(destination).map_err(|error| error.error)?;
-        progress(report);
-        Ok(())
-    })
+    let name = destination.file_name().context("Missing download filename")?.to_string_lossy().into_owned();
+    let report = |downloaded, total| progress(Progress { phase, name: name.clone(), downloaded, total });
+    report(0, None);
+    let mut staged = tempfile::NamedTempFile::new_in(destination.parent().context("Missing model directory")?)?;
+    tauri::async_runtime::block_on(plugins::download(client, url, &mut staged, sha256, limit, report, cancel))?;
+    staged.persist(destination).map_err(|error| error.error)?;
+    Ok(())
 }
 
 fn component_size(path: &Path) -> u64 {
@@ -200,6 +167,8 @@ fn components(root: &Path) -> [PathBuf; 2] {
 fn remove_components(root: &Path) -> anyhow::Result<()> {
     let _job = OCR_JOB.try_lock().context("Another OCR request is running")?;
     anyhow::ensure!(std::fs::symlink_metadata(root)?.is_dir(), "Invalid OCR directory");
+    let active = root.join(plugins::ACTIVE);
+    if active.is_file() { std::fs::remove_file(active)?; }
     for path in components(root) {
         if path.try_exists()? {
             anyhow::ensure!(std::fs::symlink_metadata(&path)?.is_dir(), "Invalid OCR component directory");
@@ -217,13 +186,49 @@ pub async fn uninstall_ocr(window: tauri::WebviewWindow, state: State<'_, AppSta
         .await.map_err(|error| error.to_string())?.map_err(|error| error.to_string())
 }
 
+fn current(root: &Path) -> anyhow::Result<engine::Manifest> {
+    if let Some(item) = plugins::active(root, Plugin::Ocr) {
+        let manifest: engine::Manifest = serde_json::from_value(item.asset)?;
+        manifest.validate(env!("TRAYCLIP_TARGET"))?;
+        anyhow::ensure!(manifest.version == item.version, "Invalid OCR version");
+        return Ok(manifest);
+    }
+    engine::manifest()
+}
+
+pub fn current_version(root: &Path) -> Option<String> {
+    current(root).ok().map(|m| m.version)
+}
+
+pub fn update(root: &Path, item: plugins::Release, raw: &[u8]) -> anyhow::Result<()> {
+    let _job = OCR_JOB.try_lock().context("Another OCR request is running")?;
+    let old = current(root)?;
+    anyhow::ensure!(engine::installed(&old.directory(root), &old), "Install OCR first");
+    let manifest: engine::Manifest = serde_json::from_value(item.asset)?;
+    manifest.validate(env!("TRAYCLIP_TARGET"))?;
+    anyhow::ensure!(manifest.version == item.version && old.version != item.version, "Invalid OCR version");
+    let temporary = tempfile::tempdir_in(root)?;
+    let archive = temporary.path().join("engine.zip");
+    let (_sender, mut cancel) = watch::channel(false);
+    download_file(&http_client()?, &manifest.url, &archive, &manifest.archive_sha256,
+        manifest.archive_size, "engine", &|_| {}, &mut cancel)?;
+    let dir = engine::install_archive(root, &manifest, &archive, env!("TRAYCLIP_TARGET"))?;
+    if let Err(error) = plugins::activate_after_test(root, &item.version, raw,
+        || process::self_test(&dir.join(&manifest.executable))) {
+        let _ = std::fs::remove_dir_all(dir);
+        return Err(error);
+    }
+    let _ = engine::prune_other_versions(root, &manifest);
+    Ok(())
+}
+
 fn status(root: &Path) -> OcrStatus {
     let installed_bytes = components(root).iter().map(|path| component_size(path)).sum();
     let dir = root.join("rapidocr-1.3.24");
     let missing_models: Vec<_> = MODELS.iter().filter(|model| !engine::file_matches(&dir.join(model.name), model.size, model.sha256)).collect();
     let missing = missing_models.len();
     let missing_bytes = missing_models.iter().map(|model| model.size).sum();
-    match engine::manifest() {
+    match current(root) {
         Ok(manifest) => OcrStatus {
             installed_bytes,
             engine_available: true, engine_ready: engine::installed(&manifest.directory(root), &manifest),
@@ -260,7 +265,7 @@ pub async fn install_ocr(
         let (sender, mut cancel) = watch::channel(false);
         *OCR_CANCEL.lock() = Some(sender);
         let _cancellation = InstallCancellation;
-        let manifest = engine::manifest()?;
+        let manifest = current(&root)?;
         std::fs::create_dir_all(&root)?;
         let report = |progress| { let _ = on_progress.send(progress); };
         if let Some(path) = archive_path {
@@ -312,7 +317,7 @@ pub async fn recognize_clip_image(
             bail!("Image is outside the managed image directory");
         }
         if std::fs::metadata(&canonical)?.len() > MAX_IMAGE_BYTES { bail!("OCR image exceeds 32 MiB"); }
-        let manifest = engine::manifest()?;
+        let manifest = current(&ocr_root(&state))?;
         let directory = manifest.directory(&ocr_root(&state));
         if !engine::installed(&directory, &manifest) { bail!("OCR engine needs installation or repair"); }
         let models = model_dir(&state);
@@ -326,6 +331,7 @@ pub async fn recognize_clip_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use std::io::Read;
 
     #[test]
