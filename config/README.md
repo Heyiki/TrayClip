@@ -5,7 +5,7 @@ application's GitHub distribution repository:
 
 ```json
 {
-  "github_repository": "Heyiki/TrayClip"
+   "github_repository": "Heyiki/TrayClip"
 }
 ```
 
@@ -94,12 +94,14 @@ The first release creates the indexes; renewal never creates an empty index.
 ### MCP release
 
 Merge the workflows into the default branch before running **Release MCP Server**.
-Review the `mcp-v0.2.0` draft (`mcp-engine.json` and four `trayclip-mcp-*.bin`
+Review the `mcp-v0.2.1` draft (`mcp-engine.json` and four `trayclip-mcp-*.bin`
 assets), publish as a pre-release, and verify the signing workflow commits
 `config/plugins/mcp-<target>.json` for all four targets before releasing the app.
 The separate index keeps 0.5.1 clients from parsing an unknown plugin type.
 Only the signed index is used for MCP installation and updates (minimum host
-0.6.0 for MCP 0.2.0; retain protocol 1 entries for older hosts). The helper uses the per-user local app data `mcp` directory and a
+0.6.0 for MCP 0.2.x; retain protocol 1 entries for older hosts). Never replace
+assets for a version already in the signed index; publish a new patch version
+when rebuilding changed code. The helper uses the per-user local app data `mcp` directory and a
 loopback-only session. The stdio client config contains a private MCP access token, never a signing key.
 
 ### Local fallback on a trusted personal device
