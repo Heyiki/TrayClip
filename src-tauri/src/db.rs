@@ -26,6 +26,12 @@ const SCHEMA_SQL: &str = "
                 version INTEGER PRIMARY KEY,
                 applied_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS plugin_settings (
+                plugin_id TEXT PRIMARY KEY,
+                config_version INTEGER NOT NULL,
+                config TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS clips (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 content_type TEXT NOT NULL,
@@ -365,6 +371,25 @@ pub fn save_group(conn: &Connection, group_id: Option<i64>, group_name: &str) ->
             get_group(conn, conn.last_insert_rowid())
         }
     }
+}
+
+pub fn plugin_config<T: serde::de::DeserializeOwned>(conn: &Connection, id: &str) -> anyhow::Result<Option<T>> {
+    let row: Option<(i64, String)> = conn.query_row(
+        "SELECT config_version, config FROM plugin_settings WHERE plugin_id=?1", [id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?;
+    let Some((version, json)) = row else { return Ok(None) };
+    anyhow::ensure!(version == 1, "Unsupported plugin settings version");
+    Ok(Some(serde_json::from_str(&json)?))
+}
+
+pub fn save_plugin_config(conn: &Connection, id: &str, value: &impl serde::Serialize) -> anyhow::Result<()> {
+    let changed = conn.execute("INSERT INTO plugin_settings(plugin_id,config_version,config,updated_at)
+        VALUES(?1,1,?2,?3) ON CONFLICT(plugin_id) DO UPDATE SET config=excluded.config,
+        updated_at=excluded.updated_at WHERE plugin_settings.config_version=1",
+        params![id, serde_json::to_string(value)?, Utc::now().to_rfc3339()])?;
+    anyhow::ensure!(changed == 1, "Unsupported plugin settings version");
+    Ok(())
 }
 
 pub fn get_group(conn: &Connection, group_id: i64) -> anyhow::Result<ClipGroup> {

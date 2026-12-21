@@ -38,7 +38,9 @@ function appendRelease(target, releases) {
     if (bytes.length !== (ocr ? asset.archive_size : asset.size) || bytes.length > (ocr ? 128 : 16) * 1024 * 1024 ||
         createHash('sha256').update(bytes).digest('hex') !== (ocr ? asset.archive_sha256 : asset.sha256))
         throw Error(`Release asset does not match manifest for ${target}`);
-    const item = { plugin, version, min_app: minimum, protocol: 1, asset };
+    const protocol = plugin === 'mcp' && !version.startsWith('0.1.') ? 2 : 1;
+    if (protocol === 2 && /^0\.[0-5]\./.test(minimum)) throw Error('MCP protocol 2 requires TrayClip 0.6.0 or later');
+    const item = { plugin, version, min_app: minimum, protocol, asset };
     const prior = releases.find(r => r.plugin === plugin && r.version === version);
     if (prior && JSON.stringify(prior) !== JSON.stringify(item)) throw Error('Cannot replace an existing release');
     if (!prior) releases.push(item);

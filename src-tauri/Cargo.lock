@@ -4776,10 +4776,11 @@ dependencies = [
 
 [[package]]
 name = "trayclip"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "arboard",
+ "base64 0.22.1",
  "chrono",
  "clipboard-master",
  "flate2",

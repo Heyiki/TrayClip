@@ -42,29 +42,79 @@ struct Config {
     pending: HashMap<String, String>,
     enabled: bool,
 }
+#[derive(Serialize, Deserialize)]
+struct Preferences {
+    name: String,
+    dir: PathBuf,
+}
+
+impl Preferences {
+    fn save(config: &Config, conn: &rusqlite::Connection) -> Result<()> {
+        db::save_plugin_config(
+            conn,
+            "transfer",
+            &Self {
+                name: config.name.clone(),
+                dir: config.dir.clone(),
+            },
+        )
+    }
+}
+
+pub fn validate_restored_preferences(conn: &rusqlite::Connection, images: &Path) -> Result<()> {
+    if let Some(mut prefs) = db::plugin_config::<Preferences>(conn, "transfer")? {
+        if !prefs.dir.is_absolute()
+            || !prefs.dir.is_dir()
+            || prefs.dir.starts_with(images.parent().unwrap())
+        {
+            prefs.dir.clear();
+            db::save_plugin_config(conn, "transfer", &prefs)?;
+        }
+    }
+    Ok(())
+}
+
 impl Config {
     fn load(app: &AppHandle, root: &Path) -> Result<Self> {
+        let default_dir = app
+            .path()
+            .download_dir()
+            .or_else(|_| app.path().home_dir())?
+            .join("TrayClip");
+        let conn = app.state::<AppState>().pool.get()?;
+        Self::load_local(&conn, root, default_dir)
+    }
+
+    fn load_local(conn: &rusqlite::Connection, root: &Path, default_dir: PathBuf) -> Result<Self> {
         let file = root.join("config.json");
-        if file.exists() {
-            return Ok(serde_json::from_slice(&fs::read(file)?)?);
+        let mut config: Self = if file.exists() {
+            serde_json::from_slice(&fs::read(&file)?)?
+        } else {
+            Self {
+                name: std::env::var("COMPUTERNAME")
+                    .or_else(|_| std::env::var("HOSTNAME"))
+                    .unwrap_or_else(|_| "TrayClip".into())
+                    .chars()
+                    .take(32)
+                    .collect(),
+                dir: default_dir.clone(),
+                trusted: HashMap::new(),
+                sessions: HashMap::new(),
+                pending: HashMap::new(),
+                enabled: false,
+            }
+        };
+        if let Some(prefs) = db::plugin_config::<Preferences>(conn, "transfer")? {
+            config.name = prefs.name;
+            config.dir = if prefs.dir.is_absolute() {
+                prefs.dir
+            } else {
+                default_dir
+            };
+        } else if file.exists() {
+            Preferences::save(&config, conn)?;
         }
-        Ok(Self {
-            name: std::env::var("COMPUTERNAME")
-                .or_else(|_| std::env::var("HOSTNAME"))
-                .unwrap_or_else(|_| "TrayClip".into())
-                .chars()
-                .take(32)
-                .collect(),
-            dir: app
-                .path()
-                .download_dir()
-                .or_else(|_| app.path().home_dir())?
-                .join("TrayClip"),
-            trusted: HashMap::new(),
-            sessions: HashMap::new(),
-            pending: HashMap::new(),
-            enabled: false,
-        })
+        Ok(config)
     }
     fn forget(&mut self, id: String) {
         if self.trusted.remove(&id).is_some() {
@@ -648,6 +698,8 @@ async fn run(app: AppHandle, action: Action) -> Result<Value> {
                     );
                     config.name = name.trim().into();
                     config.dir = dir;
+                    let conn = state.pool.get()?;
+                    Preferences::save(&config, &conn)?;
                 }
                 Action::Forget { id } => config.forget(id),
                 _ => unreachable!(),
@@ -678,6 +730,33 @@ async fn run(app: AppHandle, action: Action) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migrate_preferences_without_pairings_and_reuse_after_uninstall() {
+        let root = tempfile::tempdir().unwrap();
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db::initialize_database(&db).unwrap();
+        let file = root.path().join("config.json");
+        let folder = root.path().join("receive");
+        fs::write(
+            &file,
+            json!({"name":"Laptop","dir":folder,"trusted":{"a":"peer"},"enabled":true}).to_string(),
+        )
+        .unwrap();
+        let load = || Config::load_local(&db, root.path(), root.path().join("default")).unwrap();
+        assert!(load().enabled);
+        assert_eq!(
+            db::plugin_config::<Value>(&db, "transfer")
+                .unwrap()
+                .unwrap(),
+            json!({"name":"Laptop","dir":folder})
+        );
+        fs::remove_file(file).unwrap();
+        let reinstalled = load();
+        assert_eq!(reinstalled.name, "Laptop");
+        assert_eq!(reinstalled.dir, folder);
+        assert!(!reinstalled.enabled && reinstalled.trusted.is_empty());
+    }
 
     #[test]
     fn offline_forget_survives_restart_and_cannot_remove_a_new_pairing() {

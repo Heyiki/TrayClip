@@ -52,10 +52,10 @@ for (const target of Object.keys(assets)) {
 }
 // Older hosts reject unknown plugin names, so MCP must never enter their shared index.
 for (const target of Object.keys(assets)) writeFileSync(join(dir, `trayclip-mcp-${target}.bin`), target);
-writeFileSync(join(dir, 'mcp-engine.json'), JSON.stringify({version: '0.1.0', release_tag: 'mcp-v0.1.0', assets}));
-process.env.ENGINE_TAG = 'mcp-v0.1.0';
+writeFileSync(join(dir, 'mcp-engine.json'), JSON.stringify({version: '0.2.0', release_tag: 'mcp-v0.2.0', assets}));
+process.env.ENGINE_TAG = 'mcp-v0.2.0';
 process.argv[3] = 'mcp';
-process.argv[4] = '0.5.2';
+process.argv[4] = '0.6.0';
 await import('./sign-plugin.mjs?mcp');
 process.argv[3] = 'renew-mcp';
 await import('./sign-plugin.mjs?renew-mcp');

@@ -91,6 +91,11 @@ fn stable(value: &str) -> Result<Version> {
     );
     Ok(v)
 }
+impl Release {
+    fn supported_protocol(&self) -> bool {
+        self.protocol == 1 || (self.plugin == Plugin::Mcp && self.protocol == 2)
+    }
+}
 impl Index {
     fn fresh(&self, floor: u64) -> Result<()> {
         ensure!(
@@ -104,7 +109,7 @@ impl Index {
         let mut highest = stable(current)?;
         let mut result = None;
         for item in &self.releases {
-            if item.plugin != plugin || item.protocol != 1 || stable(&item.min_app)? > app {
+            if item.plugin != plugin || !item.supported_protocol() || stable(&item.min_app)? > app {
                 continue;
             }
             let version = stable(&item.version)?;
@@ -135,7 +140,7 @@ fn installed(root: &Path, plugin: Plugin, public_key: &str) -> Option<Release> {
         .into_iter()
         .find(|r| r.plugin == plugin && r.version == version)?;
     stable(&item.version).ok()?;
-    (item.protocol == 1
+    (item.supported_protocol()
         && stable(&item.min_app).ok()? <= Version::parse(env!("CARGO_PKG_VERSION")).ok()?)
     .then_some(item)
 }
@@ -346,8 +351,8 @@ mod tests {
         let mcp = read_index(&dir.path().join(format!("mcp-{TARGET}.json"))).unwrap();
         let signed = verify(&mcp, key).unwrap();
         assert_eq!(
-            signed.best(Plugin::Mcp, "0.0.0").unwrap().unwrap().version,
-            "0.1.0"
+            signed.best(Plugin::Mcp, "0.1.0").unwrap().unwrap().version,
+            "0.2.0"
         );
         assert!(index.best(Plugin::Mcp, "0.0.0").unwrap().is_none());
         activate(dir.path(), &item.version, &raw).unwrap();

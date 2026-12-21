@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { message, open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -87,6 +88,15 @@ export function useAppData() {
             const groups = await listGroups();
             setState((prev) => ({ ...prev, groups }));
         } catch { /* ignore */ }
+    }, []);
+
+    useEffect(() => {
+        const off = listen("groups://updated", async () => {
+            const groups = await listGroups();
+            setState(prev => ({ ...prev, groups }));
+            setSelectedGroupId(id => groups.some(group => group.id === id) ? id : null);
+        });
+        return () => { void off.then(fn => fn()); };
     }, []);
 
     const commitClips = useCallback((clips: ListClipsResponse, page: number, keyword: string, append = false) => {

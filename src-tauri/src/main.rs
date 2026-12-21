@@ -240,6 +240,8 @@ fn verify_and_rebase_db(db_path: &std::path::Path, images_dir: &std::path::Path)
         // here instead, while the live data is still untouched. Validation is also the
         // migration step: the staged copy leaves this function ready to open.
         db::initialize_database(&conn).context("staged database failed initialisation")?;
+        conn.execute("DELETE FROM plugin_settings WHERE plugin_id='mcp'", [])?;
+        transfer::validate_restored_preferences(&conn, images_dir)?;
 
         rebase_image_paths(&conn, images_dir)?
     };
@@ -478,6 +480,9 @@ fn main() {
             app.manage(state);
             app.manage(transfer::Service::default());
             app.manage(mcp::Service::default());
+            if let Err(error) = mcp::restore(app.handle()) {
+                eprintln!("MCP settings unavailable: {error}");
+            }
             #[cfg(target_os = "windows")]
             {
                 let state = app.state::<AppState>();
@@ -664,6 +669,8 @@ mod tests {
         // Built by the same function the app uses, so the fixture cannot drift away from
         // the schema it is supposed to be exercising.
         crate::db::initialize_database(&conn).unwrap();
+        crate::db::save_plugin_config(&conn, "mcp", &serde_json::json!({"remember":true,"auto_start":true})).unwrap();
+        crate::db::save_plugin_config(&conn, "transfer", &serde_json::json!({"name":"Laptop","dir":"not-absolute"})).unwrap();
         conn.execute(
             "INSERT INTO clips(content_type, plain_text, summary, image_path, file_paths_json, source_app, is_pinned, is_truncated, created_at, updated_at, content_hash, position_updated_at)
              VALUES('image', NULL, 'shot', ?1, '[]', '-', 0, 0, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'hash', '2026-01-01T00:00:00Z')",
@@ -675,6 +682,9 @@ mod tests {
         assert_eq!(verify_and_rebase_db(&db, dir.path()).unwrap(), 1);
 
         let conn = rusqlite::Connection::open(&db).unwrap();
+        assert!(crate::db::plugin_config::<serde_json::Value>(&conn,"mcp").unwrap().is_none());
+        let prefs=crate::db::plugin_config::<serde_json::Value>(&conn,"transfer").unwrap().unwrap();
+        assert_eq!(prefs, serde_json::json!({"name":"Laptop","dir":""}));
         let stored: String = conn
             .query_row("SELECT image_path FROM clips WHERE id = 1", [], |row| row.get(0))
             .unwrap();

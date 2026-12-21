@@ -316,16 +316,25 @@ pub async fn recognize_clip_image(
         if kind == "image" && !canonical.starts_with(std::fs::canonicalize(&state.paths.images_dir)?) {
             bail!("Image is outside the managed image directory");
         }
-        if std::fs::metadata(&canonical)?.len() > MAX_IMAGE_BYTES { bail!("OCR image exceeds 32 MiB"); }
-        let manifest = current(&ocr_root(&state))?;
-        let directory = manifest.directory(&ocr_root(&state));
-        if !engine::installed(&directory, &manifest) { bail!("OCR engine needs installation or repair"); }
-        let models = model_dir(&state);
-        if !models_ready(&models) { bail!("OCR models need installation or repair"); }
-        process::run_engine(&std::fs::canonicalize(directory.join(&manifest.executable))?,
-            &Request { protocol: PROTOCOL, image_path: canonical, model_dir: std::fs::canonicalize(models)? })
+        recognize_path(&state, canonical)
     }).await.map_err(|error| error.to_string())?
         .map_err(|error| format!("{error:#}"))
+}
+
+pub(crate) fn recognize_managed(state: &AppState, path: std::path::PathBuf) -> anyhow::Result<String> {
+    let _job = OCR_JOB.try_lock().context("Another OCR request is running")?;
+    recognize_path(state, path)
+}
+
+fn recognize_path(state: &AppState, canonical: std::path::PathBuf) -> anyhow::Result<String> {
+    if std::fs::metadata(&canonical)?.len() > MAX_IMAGE_BYTES { bail!("OCR image exceeds 32 MiB"); }
+    let manifest = current(&ocr_root(state))?;
+    let directory = manifest.directory(&ocr_root(state));
+    if !engine::installed(&directory, &manifest) { bail!("OCR engine needs installation or repair"); }
+    let models = model_dir(state);
+    if !models_ready(&models) { bail!("OCR models need installation or repair"); }
+    process::run_engine(&std::fs::canonicalize(directory.join(&manifest.executable))?,
+        &Request { protocol: PROTOCOL, image_path: canonical, model_dir: std::fs::canonicalize(models)? })
 }
 
 #[cfg(test)]

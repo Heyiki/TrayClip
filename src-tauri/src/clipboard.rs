@@ -232,7 +232,7 @@ pub fn write_image_path_with_state(file_path: &str, clipboard: &mut Clipboard) -
 const MAX_IMAGE_EDGE: u32 = 8192;
 const MAX_IMAGE_PIXELS: u64 = 40_000_000;
 
-fn ensure_image_dimensions(width: u32, height: u32) -> anyhow::Result<()> {
+pub(crate) fn ensure_image_dimensions(width: u32, height: u32) -> anyhow::Result<()> {
     let pixels = u64::from(width) * u64::from(height);
     if width == 0 || height == 0 || width > MAX_IMAGE_EDGE || height > MAX_IMAGE_EDGE || pixels > MAX_IMAGE_PIXELS {
         anyhow::bail!(
