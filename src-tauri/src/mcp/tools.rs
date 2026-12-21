@@ -10,7 +10,7 @@ pub(super) fn error_code(e: &anyhow::Error) -> &'static str {
         return "not_found";
     }
     match e.to_string().as_str() {
-        "Permission denied" | "Group not shared" | "Excluded source" => "permission_denied",
+        "Permission denied" | "Excluded source" => "permission_denied",
         "History full" => "history_full",
         "OCR unavailable" => "ocr_unavailable",
         "Image too large" => "image_too_large",
@@ -22,9 +22,9 @@ pub(super) fn error_code(e: &anyhow::Error) -> &'static str {
     }
 }
 
-const SCOPE:&str = "group_id IN (SELECT id FROM clip_groups WHERE id IN (SELECT value FROM json_each(?1))) AND content_type IN ('plain_text','rich_text','image')";
+const SCOPE: &str = "content_type IN ('plain_text','rich_text','image')";
 
-fn page(conn: &Connection, access: &Access, name: &str, a: Args) -> Result<Value> {
+fn page(conn: &Connection, name: &str, a: Args) -> Result<Value> {
     ensure!(
         matches!(
             a.content_type.as_deref(),
@@ -32,17 +32,8 @@ fn page(conn: &Connection, access: &Access, name: &str, a: Args) -> Result<Value
         ) && !matches!((a.from,a.to),(Some(f),Some(t)) if f>t),
         "Invalid arguments"
     );
-    if let Some(id) = a.group_id {
-        ensure!(access.groups.contains(&id), "Group not shared");
-    }
     let tx = conn.unchecked_transaction()?;
-    list(
-        &tx,
-        &serde_json::to_string(&access.groups)?,
-        name,
-        a,
-        ListFormat::Paged,
-    )
+    list(&tx, name, a, ListFormat::Paged)
 }
 
 pub(super) enum ListFormat {
@@ -52,7 +43,6 @@ pub(super) enum ListFormat {
 
 pub(super) fn list(
     conn: &Connection,
-    groups: &str,
     name: &str,
     mut a: Args,
     format: ListFormat,
@@ -78,21 +68,20 @@ pub(super) fn list(
         SCOPE
     };
     let filter = format!(
-        " FROM clips WHERE {scope} AND (?2 IS NULL OR group_id=?2)
-        AND (?3 IS NULL OR is_pinned=?3) AND (?4 IS NULL OR content_type=?4)
-        AND (?5 IS NULL OR source_app=?5) AND (?6 IS NULL OR julianday(created_at)>=julianday(?6))
-        AND (?7 IS NULL OR julianday(created_at)<=julianday(?7))
-        AND (?8='' OR (content_type!='image' AND instr(lower(plain_text),lower(?8))>0))"
+        " FROM clips WHERE {scope} AND (?1 IS NULL OR group_id=?1)
+        AND (?2 IS NULL OR is_pinned=?2) AND (?3 IS NULL OR content_type=?3)
+        AND (?4 IS NULL OR source_app=?4) AND (?5 IS NULL OR julianday(created_at)>=julianday(?5))
+        AND (?6 IS NULL OR julianday(created_at)<=julianday(?6))
+        AND (?7='' OR (content_type!='image' AND instr(lower(plain_text),lower(?7))>0))"
     );
     let mut stmt = conn.prepare(&format!(
         "SELECT id,group_id,content_type,is_pinned,created_at,source_app,
         CASE WHEN content_type!='image' THEN substr(plain_text,1,240) END {filter}
-        ORDER BY created_at DESC,id DESC LIMIT ?9 OFFSET ?10"
+        ORDER BY created_at DESC,id DESC LIMIT ?8 OFFSET ?9"
     ))?;
     let from = a.from.map(|v| v.to_rfc3339());
     let to = a.to.map(|v| v.to_rfc3339());
     let args = params![
-        groups,
         a.group_id,
         a.pinned,
         a.content_type,
@@ -106,7 +95,7 @@ pub(super) fn list(
     let items = stmt
         .query_map(args, |r| {
             let mut item = json!({
-                "id":r.get::<_,i64>(0)?, "group_id":r.get::<_,i64>(1)?,
+                "id":r.get::<_,i64>(0)?, "group_id":r.get::<_,Option<i64>>(1)?,
                 "pinned":r.get::<_,bool>(3)?,
                 "created_at":r.get::<_,String>(4)?,
                 "preview":r.get::<_,Option<String>>(6)?
@@ -121,7 +110,7 @@ pub(super) fn list(
     if legacy {
         return Ok(Value::Array(items));
     }
-    let total: i64 = conn.query_row(&format!("SELECT count(*) {filter}"), &args[..8], |r| {
+    let total: i64 = conn.query_row(&format!("SELECT count(*) {filter}"), &args[..7], |r| {
         r.get(0)
     })?;
     let has_more = i64::from(offset) + (items.len() as i64) < total;
@@ -157,28 +146,23 @@ fn current_image(state: &AppState) -> Result<Value> {
     image_result(out.into_inner())
 }
 
-fn deletion_target(conn: &Connection, access: &Access, name: &str, id: i64) -> Result<Value> {
+fn deletion_target(conn: &Connection, name: &str, id: i64) -> Result<Value> {
     if name == "delete_group" {
-        ensure!(access.groups.contains(&id), "Group not shared");
         let group = db::get_group(conn, id)?;
         return Ok(json!([group.name, group.updated_at]));
     }
     let sql = format!(
         "SELECT substr(summary,1,80), updated_at, group_id, content_hash
-        FROM clips WHERE {SCOPE} AND id=?2"
+        FROM clips WHERE {SCOPE} AND id=?1"
     );
-    conn.query_row(
-        &sql,
-        params![serde_json::to_string(&access.groups)?, id],
-        |r| {
-            Ok(json!([
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, String>(3)?
-            ]))
-        },
-    )
+    conn.query_row(&sql, [id], |r| {
+        Ok(json!([
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<i64>>(2)?,
+            r.get::<_, String>(3)?
+        ]))
+    })
     .context("Not found")
 }
 
@@ -210,12 +194,7 @@ fn confirm(app: &tauri::AppHandle, en: bool, name: &str, id: i64, snapshot: &Val
     );
     Ok(())
 }
-fn change(
-    conn: &mut Connection,
-    access: &Access,
-    name: &str,
-    args: &Value,
-) -> Result<(Value, Option<String>)> {
+fn change(conn: &mut Connection, name: &str, args: &Value) -> Result<(Value, Option<String>)> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let deleting = matches!(name, "delete_group" | "delete_clip");
     let a: Args = serde_json::from_value(if deleting {
@@ -237,7 +216,6 @@ fn change(
             );
             let id = if name == "rename_group" {
                 let id = a.group_id.context("Missing group")?;
-                ensure!(access.groups.contains(&id), "Group not shared");
                 Some(id)
             } else {
                 None
@@ -249,7 +227,7 @@ fn change(
             let id = a.id.context("Missing id")?;
             let text = input_text(a)?;
             let summary = clipboard::summarize_text(&text);
-            let count=tx.execute(&format!("UPDATE clips SET plain_text=?3,summary=?4,is_truncated=0,updated_at=?5,content_hash='mcp:' || hex(randomblob(32)) WHERE id=?2 AND {SCOPE} AND content_type='plain_text'"),params![serde_json::to_string(&access.groups)?,id,text,summary,chrono::Utc::now().to_rfc3339()])?;
+            let count = tx.execute("UPDATE clips SET plain_text=?2,summary=?3,is_truncated=0,updated_at=?4,content_hash='mcp:' || hex(randomblob(32)) WHERE id=?1 AND content_type='plain_text'",params![id,text,summary,chrono::Utc::now().to_rfc3339()])?;
             ensure!(count == 1, "Not found");
             json!({"id":id})
         }
@@ -261,15 +239,11 @@ fn change(
             }
             .context("Missing id")?;
             ensure!(
-                args["confirmed"] == deletion_target(&tx, access, name, id)?,
+                args["confirmed"] == deletion_target(&tx, name, id)?,
                 "Changed"
             );
             if name == "delete_group" {
                 db::delete_group(&tx, id)?;
-                if let Some(mut saved) = db::plugin_config::<Access>(&tx, "mcp")? {
-                    saved.groups.retain(|g| *g != id);
-                    saved.save(&tx)?;
-                }
             } else {
                 remove = db::delete_clip(&tx, id)?;
                 if let Some(path) = &remove {
@@ -290,24 +264,20 @@ fn change(
     Ok((result, remove))
 }
 
-fn stats(conn: &Connection, access: &Access) -> Result<Value> {
+fn stats(conn: &Connection) -> Result<Value> {
     let sql = format!(
         "SELECT count(*), count(*) FILTER(WHERE is_pinned=1),
         count(*) FILTER(WHERE content_type='image') FROM clips WHERE {SCOPE}"
     );
-    Ok(conn.query_row(&sql,[serde_json::to_string(&access.groups)?],|r| {
+    Ok(conn.query_row(&sql,[],|r| {
         Ok(json!({"total":r.get::<_,i64>(0)?,"pinned":r.get::<_,i64>(1)?,"images":r.get::<_,i64>(2)?}))
     })?)
 }
 
-fn managed_image(conn: &Connection, access: &Access, id: i64, root: &Path) -> Result<PathBuf> {
+fn managed_image(conn: &Connection, id: i64, root: &Path) -> Result<PathBuf> {
     let sql =
-        format!("SELECT image_path FROM clips WHERE {SCOPE} AND id=?2 AND content_type='image'");
-    let path: String = conn.query_row(
-        &sql,
-        params![serde_json::to_string(&access.groups)?, id],
-        |r| r.get(0),
-    )?;
+        format!("SELECT image_path FROM clips WHERE {SCOPE} AND id=?1 AND content_type='image'");
+    let path: String = conn.query_row(&sql, [id], |r| r.get(0))?;
     let path = fs::canonicalize(path)?;
     ensure!(
         path.starts_with(fs::canonicalize(root)?),
@@ -324,26 +294,20 @@ pub(super) fn run(
     args: &Value,
     prepare: bool,
 ) -> Result<Option<Value>> {
-    let mut conn = state.pool.get()?;
-    let mut access = access.clone();
-    let groups = db::list_groups(&conn)?;
-    access
-        .groups
-        .retain(|id| groups.iter().any(|g| g.id == *id));
+    ensure!(access.enabled, "Disabled");
     let allowed = access.tools();
     if name == "capabilities" {
         return Ok(Some(json!(allowed)));
     }
     ensure!(allowed.contains(&name), "Permission denied");
+    let mut conn = state.pool.get()?;
     let data = match name {
-        "list_clips" | "search_clips" => {
-            page(&conn, &access, name, serde_json::from_value(args.clone())?)?
-        }
-        "get_stats" => stats(&conn, &access)?,
+        "list_clips" | "search_clips" => page(&conn, name, serde_json::from_value(args.clone())?)?,
+        "get_stats" => stats(&conn)?,
         "get_clipboard_image" => current_image(state)?,
         "get_clip_image" | "ocr_image" => {
             let id = args["id"].as_i64().context("Missing id")?;
-            let path = managed_image(&conn, &access, id, &state.paths.images_dir)?;
+            let path = managed_image(&conn, id, &state.paths.images_dir)?;
             drop(conn);
             if name == "ocr_image" {
                 let text = crate::ocr::recognize_managed(state, path).context("OCR unavailable")?;
@@ -363,14 +327,14 @@ pub(super) fn run(
                 "id"
             };
             let id = args[key].as_i64().context("Missing id")?;
-            let snapshot = deletion_target(&conn, &access, name, id)?;
+            let snapshot = deletion_target(&conn, name, id)?;
             drop(conn);
             let en = state.settings.read().locale == "en";
             confirm(app, en, name, id, &snapshot)?;
             snapshot
         }
         "create_group" | "rename_group" | "update_clip" | "delete_clip" | "delete_group" => {
-            let (result, remove) = change(&mut conn, &access, name, args)?;
+            let (result, remove) = change(&mut conn, name, args)?;
             drop(conn);
             if let Some(path) = remove {
                 crate::managed_images::remove_managed_images(state, vec![path]);
@@ -401,7 +365,6 @@ mod tests {
          ('image',NULL,'pic','Browser',1,'2026-01-02T00:00:00Z','2','2','y'),
          ('plain_text','private','private','Editor',2,'2026-01-01T00:00:00Z','3','3','z');").unwrap();
         let access = Access {
-            groups: vec![1],
             history: true,
             remember: true,
             auto_start: true,
@@ -411,11 +374,11 @@ mod tests {
         (db, access)
     }
     #[test]
-    fn image_paths_and_counts_are_scoped() {
-        let (db, a) = setup();
+    fn image_paths_stay_managed_across_groups_and_ungrouped_history() {
+        let (db, _) = setup();
         assert_eq!(
-            stats(&db, &a).unwrap(),
-            json!({"total":2,"images":1,"pinned":0})
+            stats(&db).unwrap(),
+            json!({"total":3,"images":1,"pinned":0})
         );
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("images");
@@ -427,7 +390,7 @@ mod tests {
             [path.to_str().unwrap()],
         )
         .unwrap();
-        assert!(managed_image(&db, &a, 2, &root).is_err());
+        assert!(managed_image(&db, 2, &root).is_err());
         let path = root.join("file.png");
         fs::write(&path, b"inside").unwrap();
         db.execute(
@@ -435,14 +398,14 @@ mod tests {
             [path.to_str().unwrap()],
         )
         .unwrap();
-        assert!(managed_image(&db, &a, 2, &root).is_ok());
-        db::move_clip_to_group(&db, 2, Some(2)).unwrap();
-        assert!(managed_image(&db, &a, 2, &root).is_err());
+        assert!(managed_image(&db, 2, &root).is_ok());
+        db::move_clip_to_group(&db, 2, None).unwrap();
+        assert!(managed_image(&db, 2, &root).is_ok());
     }
     #[test]
     fn legacy_list_only_returns_text_and_original_fields() {
-        let (db, a) = setup();
-        let items = query(&db, &a.groups, "list_clips", json!({})).unwrap();
+        let (db, _) = setup();
+        let items = query(&db, "list_clips", json!({"group_id":1})).unwrap();
         assert_eq!(
             items,
             json!([{
@@ -453,103 +416,119 @@ mod tests {
     }
     #[test]
     fn pagination_and_filters_share_the_same_scope() {
-        let (db, a) = setup();
-        let read = |params| {
-            page(
-                &db,
-                &a,
-                "list_clips",
-                serde_json::from_value(params).unwrap(),
-            )
-            .unwrap()
-        };
+        let (db, _) = setup();
+        let read =
+            |params| page(&db, "list_clips", serde_json::from_value(params).unwrap()).unwrap();
         let out = read(json!({"limit":1}));
-        assert_eq!(out["total"], 2);
+        assert_eq!(out["total"], 3);
         assert_eq!(out["has_more"], true);
         assert_eq!(out["items"][0]["content_type"], "image");
         assert!(out["items"][0]["preview"].is_null());
         let out = read(
             json!({"source_app":"Editor","content_type":"plain_text","from":"2025-12-31T20:00:00-04:00","to":"2026-01-01T01:00:00Z"}),
         );
-        assert_eq!(out["total"], 1);
-        assert_eq!(out["items"][0]["preview"], "shared");
-        let out = read(json!({"offset":9}));
         assert_eq!(out["total"], 2);
+        assert_eq!(out["items"][0]["preview"], "private");
+        let out = read(json!({"offset":9}));
+        assert_eq!(out["total"], 3);
         assert_eq!(out["has_more"], false);
     }
     #[test]
-    fn remembered_grants_do_not_save_runtime_or_expand_to_new_groups() {
-        let (mut db, mut a) = setup();
-        a.save(&db).unwrap();
-        let saved = db::plugin_config::<Access>(&db, "mcp").unwrap().unwrap();
-        assert!(saved.auto_start && !saved.enabled);
-        assert!(!saved.tools().contains(&"delete_clip"));
-        let (new, _) = change(&mut db, &a, "create_group", &json!({"name":"new"})).unwrap();
-        assert!(!saved.groups.contains(&new["group_id"].as_i64().unwrap()));
-        assert!(change(
-            &mut db,
-            &a,
-            "rename_group",
-            &json!({"group_id":2,"name":"hidden"})
-        )
-        .is_err());
-        change(
-            &mut db,
-            &a,
-            "rename_group",
-            &json!({"group_id":1,"name":"renamed"}),
+    fn ungrouped_text_remains_readable_editable_and_deletable() {
+        let (mut db, _) = setup();
+        db::move_clip_to_group(&db, 3, None).unwrap();
+        let out = page(
+            &db,
+            "search_clips",
+            serde_json::from_value(json!({"query":"private"})).unwrap(),
         )
         .unwrap();
+        assert_eq!(out["total"], 1);
+        assert!(out["items"][0]["group_id"].is_null());
+        assert_eq!(query(&db, "get_clip", json!({"id":3})).unwrap()["text"], "private");
+        change(&mut db, "update_clip", &json!({"id":3,"text":"ungrouped"})).unwrap();
+        let snapshot = deletion_target(&db, "delete_clip", 3).unwrap();
+        assert!(snapshot[2].is_null());
+        change(
+            &mut db,
+            "delete_clip",
+            &json!({"arguments":{"id":3},"confirmed":snapshot}),
+        )
+        .unwrap();
+        assert!(db::get_clip_by_id(&db, 3).is_err());
+    }
+    #[test]
+    fn old_grants_never_expand_on_upgrade() {
+        let (db, _) = setup();
+        for groups in [vec![], vec![1]] {
+            db::save_plugin_config(
+                &db,
+                "mcp",
+                &json!({"groups":groups,"auto_start":true,"remember":true,"history":true}),
+            )
+            .unwrap();
+            assert!(saved_access(&db).unwrap().is_none());
+            assert!(db::plugin_config::<Value>(&db, "mcp").unwrap().is_none());
+        }
+    }
+    #[test]
+    fn remembered_permissions_include_new_groups_without_extra_grants() {
+        let (mut db, mut a) = setup();
+        a.save(&db).unwrap();
+        let saved = saved_access(&db).unwrap().unwrap();
+        assert!(saved.auto_start && !saved.enabled);
+        assert!(!saved.tools().contains(&"delete_clip"));
+        let (new, _) = change(&mut db, "create_group", &json!({"name":"new"})).unwrap();
+        change(
+            &mut db,
+            "rename_group",
+            &json!({"group_id":new["group_id"],"name":"renamed"}),
+        )
+        .unwrap();
+        let groups = query(&db, "list_groups", json!({})).unwrap();
+        assert_eq!(groups[2]["name"], "renamed");
         a.remember = false;
         a.save(&db).unwrap();
         assert!(db::plugin_config::<Access>(&db, "mcp").unwrap().is_none());
     }
     #[test]
-    fn stale_confirmation_and_cross_group_edits_fail() {
+    fn stale_confirmation_and_image_edits_fail() {
         let (mut db, a) = setup();
-        let target = deletion_target(&db, &a, "delete_clip", 1).unwrap();
-        assert!(deletion_target(&db, &a, "delete_clip", 3).is_err());
-        for id in [2, 3] {
-            assert!(change(
-                &mut db,
-                &a,
-                "update_clip",
-                &json!({"id":id,"text":"edited"})
-            )
-            .is_err());
-        }
-        change(&mut db, &a, "update_clip", &json!({"id":1,"text":"edited"})).unwrap();
+        let target = deletion_target(&db, "delete_clip", 1).unwrap();
+        assert!(change(&mut db, "update_clip", &json!({"id":2,"text":"edited"})).is_err());
+        change(&mut db, "update_clip", &json!({"id":1,"text":"edited"})).unwrap();
         assert!(change(
             &mut db,
-            &a,
             "delete_clip",
             &json!({"arguments":{"id":1},"confirmed":target})
         )
         .is_err());
         assert_eq!(db::get_clip_text(&db, 1).unwrap(), "edited");
-        let current = deletion_target(&db, &a, "delete_clip", 1).unwrap();
+        let current = deletion_target(&db, "delete_clip", 1).unwrap();
         change(
             &mut db,
-            &a,
             "delete_clip",
             &json!({"arguments":{"id":1},"confirmed":current}),
         )
         .unwrap();
         assert!(db::get_clip_by_id(&db, 1).is_err());
         a.save(&db).unwrap();
-        let group = deletion_target(&db, &a, "delete_group", 1).unwrap();
+        let group = deletion_target(&db, "delete_group", 1).unwrap();
         change(
             &mut db,
-            &a,
             "delete_group",
             &json!({"arguments":{"group_id":1},"confirmed":group}),
         )
         .unwrap();
         assert!(db::get_clip_by_id(&db, 2).unwrap().group_id.is_none());
-        assert!(db::plugin_config::<Access>(&db, "mcp")
-            .unwrap()
-            .unwrap()
-            .groups
-            .is_empty());
+        assert!(saved_access(&db).unwrap().unwrap().history);
+        let page = page(
+            &db,
+            "list_clips",
+            serde_json::from_value(json!({})).unwrap(),
+        )
+        .unwrap();
+        assert!(page["items"][0]["group_id"].is_null());
+        assert!(deletion_target(&db, "delete_clip", 2).unwrap()[2].is_null());
     }
 }

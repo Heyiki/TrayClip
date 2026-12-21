@@ -109,21 +109,21 @@ Open **Settings → Plugins** to see installation status, download size and disk
 
 ### MCP server (stdio only)
 
-In **Settings → Plugins → MCP server**, find and install a release, then copy the client configuration before leaving this page and merge `mcpServers.trayclip` into a stdio client's settings. Choose permissions and any groups to share, then enable access before connecting. Hiding to the tray keeps access active. Quitting clears grants by default. Enable Remember permissions to optionally start with TrayClip. Uninstalling or restoring a backup clears MCP grants.
+In **Settings → Plugins → MCP server**, find and install a release, then copy the client configuration before leaving this page and merge `mcpServers.trayclip` into a stdio client's settings. Choose a permission mode, then enable access before connecting. Hiding to the tray keeps access active. Quitting clears grants by default. Enable Remember permissions to optionally start with TrayClip. Uninstalling or restoring a backup clears MCP grants.
 
 Installation generates a random token in `env.TRAYCLIP_MCP_TOKEN`. Keep the config private. TrayClip stores only a digest across restarts and updates. If lost or exposed, use **Rotate token** to revoke it immediately. Copy the new config, update all clients and reconnect. Uninstalling removes the credential.
 
 Permissions default to off. Local clients with a valid token share the current grants and may send results to cloud models. Disable access and disconnect clients before updating or uninstalling.
 
-- History reads: `list_groups`, `list_clips`, `search_clips`, `get_clip` and `get_clips` access text only in shared groups. List and search support `group_id` and `pinned` filters, returning 20 items by default (50 maximum) with 240-character previews. Full text is limited to 1 MiB per request. A batch accepts up to 20 IDs and fails if any item is unavailable.
-- History changes: `create_clip`, `move_clip` and `pin_clip` require separate grants. Creating a clip preserves duplicates and fails when history is full. Moves require both groups to be shared.
+- History reads: `list_groups`, `list_clips`, `search_clips`, `get_clip` and `get_clips` access text across all groups and ungrouped records according to tool permissions. New groups are immediately available without separate grants. List and search support `group_id` and `pinned` filters, returning 20 items by default (50 maximum) with 240-character previews. Full text is limited to 1 MiB per request. A batch accepts up to 20 IDs and fails if any item is unavailable.
+- History changes: `create_clip`, `move_clip` and `pin_clip` require separate grants. Creating a clip preserves duplicates and fails when history is full. Creating and moving clips require an existing destination group.
 - System clipboard: `get_clipboard` and `set_clipboard` require separate grants independent of groups. Reads may expose sensitive text. Writes replace the contents without pasting. Writes and new clips accept up to 32,768 characters.
 
-TrayClip v0.6.0 retains the original 10 tools with MCP v0.1.x. MCP v0.2.0 supports 19 tools and lists only granted ones. Reconnect clients that cache the list. Choose Read only, Clipboard assistant, Manage content or custom permissions. Revoke all clears every grant.
+TrayClip v0.6.0 retains the original 10 tools with MCP v0.1.x. MCP v0.2.0 supports 19 tools and lists only granted ones. Reconnect clients that cache the list. Choose Read only (10 tools), Read and write (17), Full access (19) or Custom; Revoke all clears every grant. Read only includes the system clipboard, images and OCR. Read and write adds creating, editing, moving and pinning; Full access adds deletion. Custom lets you adjust each permission. Previously saved group-scoped grants are cleared on upgrade and must be selected again to avoid unintentionally expanding access.
 
-- List and search accept inclusive RFC 3339 `from` and `to`, `source_app` and `content_type` (plain_text, rich_text, image). Responses contain `items`, `total` and `has_more`. `get_stats` counts shared clips, pins and images.
-- `get_clip_image` and `get_clipboard_image` return shared or current PNG images up to 5 MiB. `ocr_image` requires the installed offline OCR plugin and a shared image. Each requires a separate grant. Clients may send images and text to cloud models.
-- `update_clip` edits plain text. `create_group` does not automatically share the new group. `rename_group` renames a shared group.
+- List and search accept inclusive RFC 3339 `from` and `to`, `source_app` and `content_type` (plain_text, rich_text, image). Responses contain `items`, `total` and `has_more`. `get_stats` counts historical clips, pins and images.
+- `get_clip_image` and `get_clipboard_image` return saved or current PNG images up to 5 MiB. `ocr_image` requires the installed offline OCR plugin and a saved image. Each requires a separate grant. Clients may send images and text to cloud models.
+- `update_clip` edits plain text. Groups created with `create_group` can immediately be used by other granted tools. `rename_group` renames a group.
 - `delete_clip` and `delete_group` require separate grants and local confirmation within 30 seconds. Deleting a group keeps its clips ungrouped. There is no bulk deletion or clear-history tool.
 
 Settings → Plugins checks all installed plugins for updates. LAN transfer migrates the device name and receiving directory and keeps both across reinstalls. Pair devices again after reinstalling. Restoring a backup falls back to the default folder if the saved path is invalid.

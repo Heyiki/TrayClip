@@ -1,4 +1,3 @@
-import { listen } from '@tauri-apps/api/event';
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Plug } from 'lucide-react';
@@ -8,7 +7,7 @@ import { Switch } from './ui/switch';
 
 const sections = [
     ['历史记录', 'History', [
-        ['history', '读取分组历史', 'Read shared history'],
+        ['history', '读取历史记录', 'Read history'],
         ['get_stats', '查看统计', 'Read stats'],
         ['create_clip', '新增记录', 'Create clips'],
         ['update_clip', '编辑纯文本', 'Edit plain text'],
@@ -35,17 +34,15 @@ const sections = [
 ] as const;
 const permissions = sections.flatMap(([, , items]) => [...items]);
 const legacyTools = new Set(['history','create_clip','move_clip','pin_clip','get_clipboard','set_clipboard']);
-type Access = { enabled: boolean; remember: boolean; auto_start: boolean; groups: number[] } & Record<typeof permissions[number][0], boolean>;
+type Access = { enabled: boolean; remember: boolean; auto_start: boolean } & Record<typeof permissions[number][0], boolean>;
 
-function usable(a: Access) {
-    return a.get_clipboard || a.set_clipboard || a.get_clipboard_image || a.create_group || (a.groups.length > 0 && permissions.some(([key]) => a[key]));
-}
+const readKeys = ['history', 'get_stats', 'get_clipboard', 'get_clipboard_image', 'get_clip_image', 'ocr_image'];
+const writeKeys = [...readKeys, 'set_clipboard', 'create_clip', 'update_clip', 'move_clip', 'pin_clip', 'create_group', 'rename_group'];
 
 interface Status {
     version: string | null;
     available: string | null;
     present: boolean;
-    groups: { id: number; name: string }[];
     access: Access;
     config: object | null;
 }
@@ -59,7 +56,6 @@ export function useMcpSettings() {
     const [error, setError] = useState('');
     const [config, setConfig] = useState<object | null>(null);
     const [confirmRotate, setConfirmRotate] = useState(false);
-    const selected = status?.access.groups ?? [];
     const enabled = !!status?.access.enabled;
     async function act(op: string, fields = {}) {
         setBusy(true);
@@ -78,28 +74,33 @@ export function useMcpSettings() {
     }
     useEffect(() => {
         void act('status');
-        const unlisten = listen('groups://updated', () => void act('status'));
-        return () => { void unlisten.then(fn => fn()); };
     }, []);
-    return { status, busy, config, confirmRotate, setConfirmRotate, act, enabled, selected, l, message, error, setMessage, setError };
+    return { status, busy, config, confirmRotate, setConfirmRotate, act, enabled, l, message, error, setMessage, setError };
 }
 
 export function McpSettings({ mcp }: { mcp: ReturnType<typeof useMcpSettings> }) {
-    const { status, busy, config, confirmRotate, setConfirmRotate, act, enabled, selected, l, message, error, setMessage, setError } = mcp;
+    const { status, busy, config, confirmRotate, setConfirmRotate, act, enabled, l, message, error, setMessage, setError } = mcp;
     const legacy = status?.version?.startsWith('0.1.');
+    const [custom, setCustom] = useState(false);
+    const available = permissions.filter(([key]) => !legacy || legacyTools.has(key));
     const presets = [
-        [l('只读', 'Read only'), ['history','get_stats']],
-        [l('剪贴板助手', 'Clipboard assistant'), ['history','get_stats','get_clipboard','set_clipboard']],
-        [l('内容管理', 'Manage content'), ['history','get_stats','create_clip','update_clip','move_clip','pin_clip']],
+        [l('只读模式（推荐）', 'Read only (recommended)'), readKeys],
+        [l('读写模式', 'Read and write'), writeKeys],
+        [l('完全访问', 'Full access'), permissions.map(([key]) => key)],
     ] as const;
+    const matches = presets.findIndex(([, keys]) => available.every(([key]) => status?.access[key] === keys.includes(key)));
+    const mode = custom ? -1 : matches >= 0 ? matches : available.some(([key]) => status?.access[key]) ? -1 : '';
     function grants(keys: readonly string[]) {
         return Object.fromEntries(permissions.map(([key]) => [key, (!legacy || legacyTools.has(key)) && keys.includes(key)]));
+    }
+    function toolCount(a: Access) {
+        return available.reduce((sum, [key]) => sum + (a[key] ? key === 'history' ? 5 : 1 : 0), 0);
     }
     function configure(changes: Partial<Access>) {
         if (!status) return;
         const access = { ...status.access, ...changes };
         if (!access.remember) access.auto_start = false;
-        if (!usable(access)) access.enabled = false;
+        if (!toolCount(access)) access.enabled = false;
         void act('configure', { access });
     }
     const title = l('MCP 服务', 'MCP server');
@@ -107,7 +108,7 @@ export function McpSettings({ mcp }: { mcp: ReturnType<typeof useMcpSettings> })
         <div className="flex items-center gap-2">
             <Plug className="size-4" /><strong className="flex-1">{title}</strong>
             {status && <span className="text-muted-foreground">{status.version ? `v${status.version}` : status.present ? l('需修复', 'Repair needed') : l('未安装', 'Not installed')}</span>}
-            {status?.version && <Switch aria-label={title} checked={enabled} disabled={busy || (!enabled && !usable(status.access))} onCheckedChange={value => configure({ enabled: value })} />}
+            {status?.version && <Switch aria-label={title} checked={enabled} disabled={busy || (!enabled && !toolCount(status.access))} onCheckedChange={value => configure({ enabled: value })} />}
         </div>
         <p className="text-muted-foreground">{l('本机 AI 客户端可按授权处理文本和图片，并可能将内容发送给云端模型。', 'Local AI clients can use permitted text and images and may send it to cloud models.')}</p>
         {status?.version && <>
@@ -116,32 +117,36 @@ export function McpSettings({ mcp }: { mcp: ReturnType<typeof useMcpSettings> })
                 <label><input type="checkbox" disabled={busy || !status.access.remember} checked={status.access.auto_start} onChange={e => configure({auto_start:e.target.checked})}/> {l('启动时开启', 'Start with TrayClip')}</label>
             </div>
             {legacy && <p>{l('更新到 MCP v0.2.0 可使用更多工具。','Update to MCP v0.2.0 for more tools.')}</p>}
-            <div className="flex items-center justify-between gap-2">
-                <select className="min-w-0 rounded border bg-background p-1" aria-label={l('权限预设','Permission preset')} disabled={busy} value="" onChange={e => configure(grants(presets[Number(e.target.value)][1]))}>
-                    <option value="" disabled>{l('权限预设 / 自定义','Presets / custom')}</option>
-                    {presets.map(([label], i) => <option value={i} key={label}>{label}</option>)}
-                </select>
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => configure({...grants([]), groups:[], enabled:false, remember:false})}>{l('撤销全部授权','Revoke all')}</Button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex min-w-0 items-center gap-2">{l('访问权限', 'Access')}
+                    <select className="min-w-0 rounded border bg-background p-1" disabled={busy} value={mode} onChange={e => {
+                        const index = Number(e.target.value);
+                        setCustom(index === -1);
+                        if (index !== -1) configure(grants(presets[index][1]));
+                    }}>
+                        <option value="" disabled>{l('选择权限', 'Choose permissions')}</option>
+                        {presets.map(([label], i) => legacy && i === 2 ? null : <option value={i} key={label}>{label}</option>)}
+                        <option value={-1}>{l('自定义', 'Custom')}</option>
+                    </select>
+                </label>
+                <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
+                    setCustom(false);
+                    configure({...grants([]), enabled:false, remember:false});
+                }}>{l('撤销全部授权','Revoke all')}</Button>
             </div>
-            {sections.map(([zh, en, options]) => {
+            <p className="text-muted-foreground">{l('已授权工具', 'Granted tools')}：{toolCount(status.access)} / {legacy ? 10 : 19}</p>
+            <p>{l('历史操作适用于所有分组（含新建分组）和未分组记录。删除时仍需本机确认。', 'History permissions cover all current and future groups and ungrouped clips. Deletion requires local confirmation.')}</p>
+            {mode === -1 && sections.map(([zh, en, options]) => {
                 const items = options.filter(([key]) => !legacy || legacyTools.has(key));
                 return items.length > 0 && <fieldset key={en} className="grid grid-cols-2 gap-2">
                     <legend className="mb-1 text-muted-foreground">{l(zh,en)}</legend>
                     {items.map(([key, label, english]) => <label key={key} className="flex items-center gap-1">
-                        <input type="checkbox" checked={status.access[key]} disabled={busy} onChange={e => configure({ [key]: e.target.checked })}/>
+                        <input type="checkbox" checked={status.access[key]} disabled={busy} onChange={e => { setCustom(true); configure({ [key]: e.target.checked }); }}/>
                         {l(label, english)}
                     </label>)}
                 </fieldset>;
             })}
-            <p className="text-muted-foreground">{l('系统剪贴板独立于分组，可能含密码或验证码。写入会覆盖当前内容。', 'System clipboard access ignores groups and may expose passwords or codes. Writing replaces its contents.')}</p>
-            <strong>{l('历史记录授权分组', 'Shared history groups')}</strong>
-            {!status.groups.length && <p className="text-muted-foreground">{l('使用历史记录权限前请先创建分组。', 'Create a group to use history permissions.')}</p>}
-            <div className="flex flex-wrap gap-2">{status.groups.map(({id, name}) => <label key={id} className="flex max-w-full items-center gap-1">
-                <input type="checkbox" checked={selected.includes(id)} disabled={busy} onChange={e => {
-                    const ids = e.target.checked ? [...selected, id] : selected.filter(other => other !== id);
-                    configure({ groups: ids });
-                }}/><span className="truncate">{name}</span>
-            </label>)}</div>
+            <p className="text-muted-foreground">{l('预设模式均可读取系统剪贴板，读写及完全访问还可覆盖当前内容。可在自定义中单独关闭。', 'Presets read the system clipboard. Read and write and Full access can also replace it. Use Custom to disable individual permissions.')}</p>
             <div className="flex flex-wrap items-center gap-2">
                 {confirmRotate ? <>
                     <p className="w-full text-destructive">{l('旧 Token 将立即失效，所有客户端都需更新配置并重启连接。', 'This revokes the old token immediately. Update and reconnect all clients.')}</p>

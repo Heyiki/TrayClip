@@ -22,7 +22,7 @@ use std::{
 use tauri::{Emitter, Manager};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Access {
     remember: bool,
     auto_start: bool,
@@ -36,7 +36,6 @@ pub struct Access {
     delete_clip: bool,
     delete_group: bool,
     enabled: bool,
-    groups: Vec<i64>,
     history: bool,
     get_clipboard: bool,
     set_clipboard: bool,
@@ -46,9 +45,8 @@ pub struct Access {
 }
 impl Access {
     fn tools(&self) -> Vec<&'static str> {
-        let shared = !self.groups.is_empty();
         let mut tools = Vec::new();
-        if shared && self.history {
+        if self.history {
             tools.extend([
                 "list_groups",
                 "list_clips",
@@ -62,16 +60,16 @@ impl Access {
             ("set_clipboard", self.set_clipboard),
             ("create_group", self.create_group),
             ("get_clipboard_image", self.get_clipboard_image),
-            ("get_stats", shared && self.get_stats),
-            ("get_clip_image", shared && self.get_clip_image),
-            ("ocr_image", shared && self.ocr_image),
-            ("rename_group", shared && self.rename_group),
-            ("update_clip", shared && self.update_clip),
-            ("delete_clip", shared && self.delete_clip),
-            ("delete_group", shared && self.delete_group),
-            ("create_clip", shared && self.create_clip),
-            ("move_clip", shared && self.move_clip),
-            ("pin_clip", shared && self.pin_clip),
+            ("get_stats", self.get_stats),
+            ("get_clip_image", self.get_clip_image),
+            ("ocr_image", self.ocr_image),
+            ("rename_group", self.rename_group),
+            ("update_clip", self.update_clip),
+            ("delete_clip", self.delete_clip),
+            ("delete_group", self.delete_group),
+            ("create_clip", self.create_clip),
+            ("move_clip", self.move_clip),
+            ("pin_clip", self.pin_clip),
         ] {
             if granted {
                 tools.push(name);
@@ -110,18 +108,13 @@ struct Args {
     from: Option<chrono::DateTime<chrono::FixedOffset>>,
     to: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
-const TEXT_SCOPE: &str = "group_id IN
-    (SELECT id FROM clip_groups WHERE id IN (SELECT value FROM json_each(?1)))
-    AND content_type IN ('plain_text','rich_text') AND plain_text IS NOT NULL";
+const TEXT_SCOPE: &str = "content_type IN ('plain_text','rich_text') AND plain_text IS NOT NULL";
 
-fn query(conn: &Connection, groups: &[i64], name: &str, args: Value) -> Result<Value> {
+fn query(conn: &Connection, name: &str, args: Value) -> Result<Value> {
     let a: Args = serde_json::from_value(args)?;
-    let allowed = serde_json::to_string(groups)?;
     if name == "list_groups" {
-        let mut stmt = conn.prepare(
-            "SELECT id,name FROM clip_groups WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY id"
-        )?;
-        let rows = stmt.query_map([allowed], |r| {
+        let mut stmt = conn.prepare("SELECT id,name FROM clip_groups ORDER BY id")?;
+        let rows = stmt.query_map([], |r| {
             Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?}))
         })?;
         return Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?));
@@ -134,13 +127,13 @@ fn query(conn: &Connection, groups: &[i64], name: &str, args: Value) -> Result<V
         };
         ensure!((1..=20).contains(&ids.len()), "Invalid batch size");
         let mut stmt = conn.prepare(&format!(
-            "SELECT plain_text FROM clips WHERE {TEXT_SCOPE} AND id=?2 AND length(CAST(plain_text AS BLOB))<=?3"
+            "SELECT plain_text FROM clips WHERE {TEXT_SCOPE} AND id=?1 AND length(CAST(plain_text AS BLOB))<=?2"
         ))?;
         let mut remaining = 1024 * 1024usize;
         let mut items = Vec::new();
         for (i, id) in ids.iter().enumerate() {
             ensure!(*id > 0 && !ids[..i].contains(id), "Invalid id");
-            let text: String = stmt.query_row(params![allowed, id, remaining], |r| r.get(0))?;
+            let text: String = stmt.query_row(params![id, remaining], |r| r.get(0))?;
             remaining -= text.len();
             items.push(json!({"id":id,"text":text}));
         }
@@ -154,7 +147,7 @@ fn query(conn: &Connection, groups: &[i64], name: &str, args: Value) -> Result<V
         matches!(name, "list_clips" | "search_clips"),
         "Unknown tool"
     );
-    tools::list(conn, &allowed, name, a, tools::ListFormat::Legacy)
+    tools::list(conn, name, a, tools::ListFormat::Legacy)
 }
 
 pub(crate) fn contains_token(text: &str) -> bool {
@@ -237,7 +230,7 @@ fn dispatch(
         {
             let conn = pool.get()?;
             let tx = conn.unchecked_transaction()?;
-            return query(&tx, &access.groups, name, args);
+            return query(&tx, name, args);
         }
         _ => anyhow::bail!("Permission denied"),
     }
@@ -246,7 +239,6 @@ fn dispatch(
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let target = || -> Result<i64> {
         let group = a.group_id.context("Missing group")?;
-        ensure!(access.groups.contains(&group), "Group not shared");
         db::get_group(&tx, group)?;
         Ok(group)
     };
@@ -266,8 +258,8 @@ fn dispatch(
     } else {
         let id = a.id.context("Missing id")?;
         tx.query_row(
-            &format!("SELECT 1 FROM clips WHERE {TEXT_SCOPE} AND id=?2"),
-            params![serde_json::to_string(&access.groups)?, id],
+            &format!("SELECT 1 FROM clips WHERE {TEXT_SCOPE} AND id=?1"),
+            [id],
             |_| Ok(()),
         )?;
         if name == "move_clip" {
@@ -525,21 +517,29 @@ pub async fn mcp_action(
         .await
         .map_err(|e| format!("{e:#}"))
 }
+fn saved_access(conn: &Connection) -> Result<Option<Access>> {
+    let Some(value) = db::plugin_config::<Value>(conn, "mcp")? else {
+        return Ok(None);
+    };
+    // Old grants were limited to selected groups, even when that list was empty.
+    if value.get("groups").is_some() {
+        Access::default().save(conn)?;
+        return Ok(None);
+    }
+    Ok(Some(serde_json::from_value(value)?))
+}
+
 pub fn restore(app: &tauri::AppHandle) -> Result<()> {
     let state = app.state::<AppState>();
     let service = app.state::<Service>();
     let conn = state.pool.get()?;
-    let Some(mut access) = db::plugin_config::<Access>(&conn, "mcp")? else {
+    let Some(mut access) = saved_access(&conn)? else {
         return Ok(());
     };
     let root = app.path().app_local_data_dir()?.join("mcp");
     if !access.remember || installed(&root).is_none() || !root.join(TOKEN_HASH).is_file() {
         return Access::default().save(&conn);
     }
-    let groups = db::list_groups(&conn)?;
-    access
-        .groups
-        .retain(|id| groups.iter().any(|g| g.id == *id));
     access.enabled = access.auto_start && access.usable();
     drop(conn);
     tauri::async_runtime::block_on(run(
@@ -593,14 +593,7 @@ async fn run(
             ensure!(version.is_some(), "Install MCP first");
             let mut state = service.state.lock();
             let session = if access.enabled {
-                ensure!(
-                    version.is_some() && access.usable(),
-                    "Choose permissions and any required groups"
-                );
-                let conn = pool.get()?;
-                for id in &access.groups {
-                    db::get_group(&conn, *id)?;
-                }
+                ensure!(access.usable(), "Choose permissions");
                 state.1.take();
                 state.0.enabled = false;
                 let app = app.clone();
@@ -652,19 +645,9 @@ async fn run(
         }
         Action::Status => {}
     }
-    let conn = pool.get()?;
-    let groups = db::list_groups(&conn)?;
     let mut state = service.state.lock();
     if version.is_none() {
         *state = Default::default();
-    }
-    state
-        .0
-        .groups
-        .retain(|id| groups.iter().any(|g| g.id == *id));
-    if !state.0.usable() {
-        state.0.enabled = false;
-        state.1.take();
     }
     let _active_request = state
         .1
@@ -677,12 +660,26 @@ async fn run(
         None
     };
     Ok(
-        json!({"version":version,"available":available,"present":binary(root).exists(),"access":state.0,"groups":groups,"config":config}),
+        json!({"version":version,"available":available,"present":binary(root).exists(),"access":state.0,"config":config}),
     )
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tool_permissions_are_independent_of_groups_and_each_other() {
+        let mut access = Access::default();
+        assert!(access.tools().is_empty());
+        access.history = true;
+        assert_eq!(access.tools().len(), 5);
+        assert!(!access.tools().contains(&"get_clipboard"));
+        assert!(!access.tools().contains(&"delete_clip"));
+        access.history = false;
+        access.create_group = true;
+        assert_eq!(access.tools(), ["create_group"]);
+        assert!(serde_json::from_value::<Access>(json!({"groups":[1],"history":true})).is_err());
+    }
+
     #[test]
     fn provision_once_and_preserve_token_until_refresh() {
         let root = tempfile::tempdir().unwrap();
@@ -705,7 +702,7 @@ mod tests {
         let config = rotate(root).unwrap();
         let session = start(root, |name, _, v2, _| {
             assert!(!v2);
-            query(&fixture(), &[1], name, json!({}))
+            query(&fixture(), name, json!({}))
         })
         .unwrap();
         let mut socket = TcpStream::connect(session.address).unwrap();
@@ -716,7 +713,7 @@ mod tests {
         serde_json::to_writer(&mut socket,&json!({"protocol":1,"token":config["mcpServers"]["trayclip"]["env"]["TRAYCLIP_MCP_TOKEN"],"name":"list_clips","arguments":{}})).unwrap();
         socket.shutdown(std::net::Shutdown::Write).unwrap();
         let result: Value = serde_json::from_reader(socket).unwrap();
-        assert_eq!(result["data"].as_array().unwrap().len(), 2);
+        assert_eq!(result["data"].as_array().unwrap().len(), 4);
     }
     #[test]
     fn activation_failure_restores_stable_client_path() {
@@ -739,7 +736,7 @@ mod tests {
         db
     }
     #[test]
-    fn writes_require_individual_grants_and_preserve_private_rows() {
+    fn writes_require_individual_grants_and_valid_targets() {
         let temp = tempfile::tempdir().unwrap();
         let pool = db::create_pool(&crate::paths::AppPaths {
             db_path: temp.path().join("test.db"),
@@ -769,7 +766,6 @@ mod tests {
         };
         let mut access = Access {
             enabled: true,
-            groups: vec![1, 2],
             history: true,
             ..Default::default()
         };
@@ -788,7 +784,7 @@ mod tests {
         assert!(call(
             &access,
             "create_clip",
-            json!({"group_id":3,"text":"hidden"})
+            json!({"group_id":99,"text":"missing"})
         )
         .is_err());
         assert_eq!(
@@ -816,51 +812,56 @@ mod tests {
         );
         assert!(call(&access, "get_clips", json!({"ids":[1,1]})).is_err());
         access.move_clip = true;
-        assert!(call(&access, "move_clip", json!({"id":1,"group_id":3})).is_err());
+        assert!(call(&access, "move_clip", json!({"id":1,"group_id":99})).is_err());
         call(&access, "move_clip", mov.clone()).unwrap();
         assert_eq!(changed.get(), 4);
         assert_eq!(db::get_clip_by_id(&conn, 1).unwrap().group_id, Some(2));
-        db::move_clip_to_group(&conn, 1, Some(3)).unwrap();
-        assert!(call(&access, "pin_clip", pin).is_err());
-        assert!(call(&access, "move_clip", mov).is_err());
-        assert!(call(&access, "get_clips", json!({"ids":[2,1]})).is_err());
+        db::move_clip_to_group(&conn, 1, None).unwrap();
+        call(&access, "pin_clip", pin).unwrap();
+        let new_group = db::save_group(&conn, None, "new").unwrap();
+        call(
+            &access,
+            "move_clip",
+            json!({"id":1,"group_id":new_group.id}),
+        )
+        .unwrap();
         access.history = false;
         assert!(call(&access, "get_clip", json!({"id":2})).is_err());
         call(&access, "create_clip", create.clone()).unwrap();
-        assert_eq!(db::get_clip_by_id(&conn, 1).unwrap().group_id, Some(3));
+        assert_eq!(
+            db::get_clip_by_id(&conn, 1).unwrap().group_id,
+            Some(new_group.id)
+        );
         conn.execute("UPDATE app_settings SET retention_limit=3", [])
             .unwrap();
         assert!(call(&access, "create_clip", create).is_err());
-        assert_eq!(changed.get(), 5);
+        assert_eq!(changed.get(), 7);
     }
     #[test]
-    fn scopes_every_tool_to_authorized_text() {
+    fn history_includes_all_groups_and_ungrouped_text() {
         let db = fixture();
-        let run = |name, params| query(&db, &[1], name, params).unwrap();
+        let run = |name, params| query(&db, name, params).unwrap();
         assert_eq!(
             run("list_groups", json!({})),
-            json!([{"id":1,"name":"shared"}])
+            json!([{"id":1,"name":"shared"},{"id":2,"name":"private"}])
         );
-        assert_eq!(run("list_clips", json!({})).as_array().unwrap().len(), 2);
-        assert_eq!(run("list_clips", json!({"group_id":2})), json!([]));
-        assert_eq!(run("list_clips", json!({"limit":1,"offset":1}))[0]["id"], 1);
+        assert_eq!(run("list_clips", json!({})).as_array().unwrap().len(), 4);
+        assert_eq!(run("list_clips", json!({"group_id":2}))[0]["id"], 2);
+        assert_eq!(run("list_clips", json!({"limit":1,"offset":1}))[0]["id"], 3);
         assert_eq!(
             run("search_clips", json!({"query":"ABC"}))
                 .as_array()
                 .unwrap()
                 .len(),
-            1
+            3
         );
         assert_eq!(run("get_clip", json!({"id":7}))["text"], "plain part");
-        for id in 2..=6 {
-            assert!(query(&db, &[1], "get_clip", json!({"id":id})).is_err());
+        for id in 4..=6 {
+            assert!(query(&db, "get_clip", json!({"id":id})).is_err());
         }
-        assert!(query(&db, &[], "get_clip", json!({"id":1})).is_err());
-        db.execute("UPDATE clips SET group_id=2 WHERE id=1", [])
-            .unwrap();
-        assert!(query(&db, &[1], "get_clip", json!({"id":1})).is_err());
-        assert!(query(&db, &[1], "delete_clip", json!({"id":1})).is_err());
-        assert!(query(&db, &[1], "list_clips", json!({"limit":51})).is_err());
+        assert_eq!(run("get_clip", json!({"id":3}))["text"], "abc secret");
+        assert!(query(&db, "delete_clip", json!({"id":1})).is_err());
+        assert!(query(&db, "list_clips", json!({"limit":51})).is_err());
     }
 }
 #[cfg(test)]
@@ -889,12 +890,11 @@ fn stdio_to_database_and_revocation() {
     let token = config["mcpServers"]["trayclip"]["env"]["TRAYCLIP_MCP_TOKEN"]
         .as_str()
         .unwrap();
-    let open = |group| {
+    let open = |history| {
         let pool = pool.clone();
         let access = Access {
             enabled: true,
-            history: true,
-            groups: vec![group],
+            history,
             ..Default::default()
         };
         start(root, move |name, args, _, _| {
@@ -905,7 +905,7 @@ fn stdio_to_database_and_revocation() {
         })
         .unwrap()
     };
-    let session = open(1);
+    let session = open(true);
     assert!(!fs::read_to_string(root.join("session.json"))
         .unwrap()
         .contains(token));
@@ -946,11 +946,13 @@ fn stdio_to_database_and_revocation() {
         serde_json::from_str::<Value>(&lines.next().unwrap().unwrap()).unwrap()["result"].clone()
     };
     assert!(read(1).to_string().contains("example"));
-    assert_eq!(read(2)["isError"], true);
+    assert!(read(2).to_string().contains("private"));
     drop(session);
     assert_eq!(read(1)["isError"], true);
-    let _new = open(2);
+    let denied = open(false);
     assert_eq!(read(1)["isError"], true);
+    drop(denied);
+    let _new = open(true);
     assert!(read(2).to_string().contains("private"));
     let updated = rotate(root).unwrap();
     assert_eq!(read(2)["isError"], true);
