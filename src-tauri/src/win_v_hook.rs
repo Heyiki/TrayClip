@@ -3,8 +3,8 @@ use windows_sys::Win32::{
     System::Threading::GetCurrentThreadId,
     UI::{
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, SendInput, INPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_LWIN, VK_MENU,
-            VK_RWIN, VK_SHIFT, VK_V,
+            GetAsyncKeyState, SendInput, INPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_LSHIFT, VK_LWIN,
+            VK_MENU, VK_RMENU, VK_RWIN, VK_SHIFT, VK_V,
         },
         WindowsAndMessaging::{
             CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
@@ -84,6 +84,8 @@ struct Chord {
     left: bool,
     right: bool,
     pending: bool,
+    win_time: u32,
+    modifiers: u8,
 }
 
 #[derive(Debug, PartialEq)]
@@ -141,19 +143,44 @@ fn process(
         return false;
     }
     let key = event.vkCode as u16;
-    if !matches!(key, VK_V | VK_LWIN | VK_RWIN) {
+    if !matches!(key, VK_V | VK_LWIN | VK_RWIN | VK_LSHIFT..=VK_RMENU) {
         return false;
     }
     let up = event.flags & LLKHF_UP != 0;
-    if key == VK_V && !up && !pressed(VK_LWIN) && !pressed(VK_RWIN) {
-        // A lost Win-up (e.g. switching desktops) must never eat ordinary typing.
-        CHORD.with(|c| *c.borrow_mut() = Chord::default());
-        return false;
-    }
-    let extra = key == VK_V
-        && !up
-        && (pressed(VK_CONTROL) || pressed(VK_MENU) || pressed(VK_SHIFT) || pressed(VK_V));
-    let action = CHORD.with(|c| c.borrow_mut().event(key, up, extra));
+    let action = CHORD.with(|state| {
+        let mut chord = state.borrow_mut();
+        // Left/right Shift, Ctrl and Alt occupy six consecutive virtual keys.
+        if (VK_LSHIFT..=VK_RMENU).contains(&key) {
+            let bit = 1 << (key - VK_LSHIFT);
+            if up {
+                chord.modifiers &= !bit;
+            } else {
+                chord.modifiers |= bit;
+            }
+            return Action::Pass;
+        }
+        if !up && matches!(key, VK_LWIN | VK_RWIN) {
+            chord.win_time = event.time;
+        }
+        let mut extra = false;
+        if key == VK_V && !up && (chord.left || chord.right) {
+            // Elevated foreground apps can make every async query return zero.
+            // Trust recent physical Win-downs, but expire an unconfirmed hold
+            // after a missed release (e.g. a desktop switch).
+            const UNCONFIRMED_HOLD_MS: u32 = 3000;
+            let confirmed = pressed(VK_LWIN) || pressed(VK_RWIN);
+            if !confirmed && event.time.wrapping_sub(chord.win_time) > UNCONFIRMED_HOLD_MS {
+                *chord = Chord::default();
+                return Action::Pass;
+            }
+            extra = (!confirmed && chord.modifiers != 0)
+                || pressed(VK_CONTROL)
+                || pressed(VK_MENU)
+                || pressed(VK_SHIFT)
+                || pressed(VK_V);
+        }
+        chord.event(key, up, extra)
+    });
     match action {
         Action::Pass => false,
         Action::Consume => true,
@@ -210,6 +237,40 @@ mod tests {
                 Err(mpsc::TryRecvError::Disconnected)
             ));
         }
+    }
+
+    #[test]
+    fn unreadable_async_state_uses_hook_events_and_keeps_other_shortcuts() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_LCONTROL;
+        let mut shows = 0;
+        let mut send = |key: u16, flags, time| {
+            let event = KBDLLHOOKSTRUCT {
+                vkCode: key.into(),
+                flags,
+                time,
+                ..Default::default()
+            };
+            process(&event, |_| false, || {}, || shows += 1)
+        };
+        for win in [VK_LWIN, VK_RWIN] {
+            assert!(!send(win, 0, 10));
+            assert!(send(VK_V, 0, 60));
+            assert!(send(VK_V, LLKHF_UP, 80));
+            assert!(!send(win, LLKHF_UP, 100));
+            assert!(!send(VK_V, 0, 110));
+            assert!(!send(VK_V, LLKHF_UP, 120));
+        }
+        for modifier in [VK_LCONTROL, VK_RMENU, VK_LSHIFT] {
+            assert!(!send(modifier, 0, 130));
+            assert!(!send(VK_LWIN, 0, 140));
+            assert!(!send(VK_V, 0, 150));
+            assert!(!send(VK_V, LLKHF_UP, 160));
+            assert!(!send(VK_LWIN, LLKHF_UP, 170));
+            assert!(!send(modifier, LLKHF_UP, 180));
+        }
+        assert!(!send(VK_LWIN, 0, 200));
+        assert!(!send(VK_V, 0, 10_200)); // stale Win after a missed release
+        assert_eq!(shows, 2);
     }
 
     #[test]
